@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -77,4 +78,12 @@ public interface DeliveryOrderRepository extends JpaRepository<DeliveryOrder, Lo
      */
     @Query("select o.status, count(o) from DeliveryOrder o group by o.status")
     List<Object[]> countGroupByStatus();
+
+    /**
+     * 运营闭环：取时间窗内创建的订单（id 倒序）。
+     *
+     * <p>演示环境订单量小（几百单），一次取出在内存里算准时率/失败归因/趋势足够；
+     * 若订单量到十万级，应改成数据库聚合（GROUP BY + 时间分桶）而不是扩大内存窗口。
+     */
+    List<DeliveryOrder> findByCreatedAtAfterOrderByIdDesc(Instant since);
 }

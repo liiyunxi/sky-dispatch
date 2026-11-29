@@ -134,10 +134,39 @@ public class OrderService {
         return OrderDtos.Response.from(order);
     }
 
+    /**
+     * 重新打开失败订单（运营闭环里的"再派一次"）。
+     *
+     * <p>FAILED 在状态机里是终态，正常流程不允许回退；但运营场景中
+     * "同一单货物再飞一次"是真实需求。这里把它做成一个显式动作：
+     * 锁行 → 校验必须是 FAILED → 清空失败痕迹回到 CREATED。
+     *
+     * <p>不清空订单号、不新建订单：订单链路（下单/派单/失败/重派）必须连续可追。
+     * 事件时间线会留下一条 FAILED → CREATED 的记录，运营复盘时能看出重派发生过。
+     *
+     * <p>只负责"重新打开"，真正派单由 Controller 再调 DispatchService，
+     * 这样派单失败时订单仍停在 CREATED，可以换个策略再试。
+     */
+    @Transactional
+    public OrderDtos.Response reopen(Long id) {
+        DeliveryOrder order = requireForUpdate(id);
+        if (order.getStatus() != OrderStatus.FAILED) {
+            throw BusinessException.illegalState(
+                    "只有失败订单可以重派，订单 " + order.getOrderNo() + " 当前状态为 " + order.getStatus());
+        }
+        OrderStatus from = order.getStatus();
+        order.setStatus(OrderStatus.CREATED);
+        order.setAssignedDroneId(null);
+        order.setFailReason(null);
+        order.setDeliveredAt(null);
+        eventService.orderStatusChanged(order, from.name(), OrderStatus.CREATED.name());
+        log.info("重新打开失败订单: {}", order.getOrderNo());
+        return OrderDtos.Response.from(order);
+    }
+
     /** 按 id 取实体（不存在抛 404）。 */
     @Transactional(readOnly = true)
-    public DeliveryOrder require(Long id) {
-        return orderRepository.findById(id)
+    public DeliveryOrder require(Long id) {        return orderRepository.findById(id)
                 .orElseThrow(() -> BusinessException.notFound("订单 id=" + id));
     }
 

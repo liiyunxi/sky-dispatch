@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.common.BusinessException;
 import com.skydispatch.config.SkyProperties;
@@ -90,6 +91,7 @@ public class SimulationController {
     }
 
     @PostMapping("/auto-dispatch")
+    @Audit(value = "切换自动派单", target = "SIMULATION")
     @Operation(summary = "开关自动派单",
             description = "enabled=false 后由人工通过 /dispatch/auto 或订单页派单，演示时更容易观察")
     public ApiResponse<SimulationDtos.RuntimeState> setAutoDispatch(@RequestParam boolean enabled) {
@@ -98,6 +100,7 @@ public class SimulationController {
     }
 
     @PostMapping("/pause")
+    @Audit(value = "暂停仿真", target = "SIMULATION")
     @Operation(summary = "暂停推进",
             description = "定时推进停止，运行记录保留为 PAUSED；手动「步进一拍」仍然可用")
     public ApiResponse<SimulationDtos.RuntimeState> pause() {
@@ -110,6 +113,7 @@ public class SimulationController {
     }
 
     @PostMapping("/resume")
+    @Audit(value = "继续仿真", target = "SIMULATION")
     @Operation(summary = "继续推进",
             description = "从暂停处接着跑，不重置拍数与仿真时间；若没有运行则新建一个")
     public ApiResponse<SimulationDtos.RuntimeState> resume() {
@@ -123,6 +127,7 @@ public class SimulationController {
     }
 
     @PostMapping("/runs")
+    @Audit(value = "新建仿真运行", target = "SIMULATION")
     @Operation(summary = "新建一轮仿真",
             description = "结束当前运行、计时与拍数从 0 重新开始。想延续当前演练请用 /simulation/resume")
     public ApiResponse<SimulationDtos.RunResponse> start(
@@ -139,6 +144,7 @@ public class SimulationController {
     }
 
     @PostMapping("/runs/{id}/stop")
+    @Audit(value = "结束仿真运行", target = "SIMULATION")
     @Operation(summary = "结束运行", description = "运行置为 STOPPED 且不可继续；之后需要新建一轮或调用 resume")
     public ApiResponse<SimulationDtos.RunResponse> stop(@PathVariable Long id) {
         return ApiResponse.ok(simulationService.toResponse(simulationService.stop(id)));
@@ -165,6 +171,7 @@ public class SimulationController {
     }
 
     @PostMapping("/tick")
+    @Audit(value = "手动步进", target = "SIMULATION")
     @Operation(summary = "手动步进一拍",
             description = "教学演示用：不依赖定时器手工推进一个时间片，暂停状态下同样可用")
     public ApiResponse<SimulationDtos.TickResult> tick() {
@@ -172,6 +179,7 @@ public class SimulationController {
     }
 
     @PostMapping("/fault")
+    @Audit(value = "注入飞行故障", target = "SIMULATION")
     @Operation(summary = "人工注入飞行故障",
             description = "指定无人机与故障类型（电池压降/动力失效/通信中断/定位漂移），下一拍生效，便于演示精确复现")
     public ApiResponse<SimulationDtos.FaultResponse> injectFault(

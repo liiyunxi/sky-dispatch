@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.dto.InfrastructureDtos;
 import com.skydispatch.service.InfrastructureService;
@@ -43,6 +44,7 @@ public class InfrastructureController {
     }
 
     @PatchMapping("/vertiports/{id}")
+    @Audit(value = "调整机巢配置", target = "VERTIPORT")
     @Operation(summary = "修改机巢坪位/周转", description = "不同站点可单独配置坪位数与地面周转时间")
     public ApiResponse<InfrastructureDtos.VertiportView> updateVertiport(
             @PathVariable Long id,

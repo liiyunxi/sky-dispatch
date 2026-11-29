@@ -770,3 +770,90 @@ export interface AlgorithmHealth {
   available: boolean
   detail?: { status: string; service: string; version: string; python: string } | null
 }
+
+// ---------------------------------------------------------------------------
+// 运营闭环
+// ---------------------------------------------------------------------------
+
+export interface OpsSummary {
+  windowHours: number
+  totalOrders: number
+  delivered: number
+  failed: number
+  inFlight: number
+  pending: number
+  /** 已过承诺时间但还没送达/取消的订单数 */
+  overtime: number
+  /** 准时率（%），只统计设置过承诺时间的已送达订单 */
+  onTimeRatePct: number
+  /** 平均配送时长（秒），无样本时后端不返回 */
+  avgDeliverySeconds?: number
+  pendingActions: number
+}
+
+export interface OpsReasonCount {
+  reason: string
+  count: number
+}
+
+export interface OpsTrendPoint {
+  label: string
+  created: number
+  delivered: number
+}
+
+/** 待处理问题类型：失败可重派，超时需要催办/改派 */
+export type OpsIssue = 'FAILED' | 'OVERTIME'
+
+export interface OpsActionItem {
+  orderId: number
+  orderNo: string
+  status: OrderStatus
+  priority: Priority
+  customerName: string
+  issue: OpsIssue
+  failReason?: string
+  createdAt?: string
+  expectDeliveryAt?: string
+  /** 超时秒数（OVERTIME 时有值） */
+  overdueSeconds?: number
+}
+
+export interface OpsOverview {
+  ts: string
+  summary: OpsSummary
+  failReasons: OpsReasonCount[]
+  actions: OpsActionItem[]
+  trend: OpsTrendPoint[]
+}
+
+// ---------------------------------------------------------------------------
+// 审计日志
+// ---------------------------------------------------------------------------
+
+export interface AuditItem {
+  id: number
+  ts: string
+  username: string
+  role: string
+  action: string
+  httpMethod: string
+  path: string
+  targetType?: string
+  targetId?: string
+  summary?: string
+  ip?: string
+  success: boolean
+  durationMs?: number
+  errorMessage?: string
+}
+
+export interface AuditDetail extends AuditItem {
+  /** 脱敏后的请求参数 JSON */
+  detail?: string
+}
+
+export interface AuditFilterOptions {
+  actions: string[]
+  usernames: string[]
+}

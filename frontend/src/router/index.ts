@@ -55,10 +55,22 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '基础设施' },
   },
   {
+    path: '/ops',
+    name: 'ops',
+    component: () => import('@/views/OpsView.vue'),
+    meta: { title: '运营中心' },
+  },
+  {
     path: '/demo',
     name: 'demo',
     component: () => import('@/views/DemoView.vue'),
     meta: { title: '演示中心' },
+  },
+  {
+    path: '/audit',
+    name: 'audit',
+    component: () => import('@/views/AuditView.vue'),
+    meta: { title: '审计日志' },
   },
   // 兜底：未知路径回看板（比显示 404 页面对运营更友好）
   { path: '/:pathMatch(.*)*', redirect: '/' },

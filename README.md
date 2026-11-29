@@ -272,6 +272,7 @@ sky-dispatch/
 | GET | `/orders/{id}` | 订单详情 |
 | POST | `/orders/{id}/cancel` | 取消订单 |
 | POST | `/orders/{id}/dispatch?strategy=` | 单订单派单 |
+| POST | `/orders/{id}/redispatch?strategy=` | **重派失败订单（FAILED → 待派并立即派单）** |
 | POST | `/drones` | 注册无人机 |
 | GET | `/drones?status=` | 机队列表 |
 | PATCH | `/drones/{id}/status` | 改状态（充电/维护/下线） |
@@ -295,9 +296,13 @@ sky-dispatch/
 | GET | `/dashboard/drones` | 无人机实时快照（地图打点） |
 | GET | `/dashboard/snapshot` | 全量快照 |
 | GET | `/dashboard/conflicts?status=OPEN` | 冲突列表 |
-| GET | `/reports/tasks/{id}/telemetry.csv` | 导出遥测轨迹 |
-| GET | `/reports/events.csv?taskId=` | 导出事件时间线 |
-| GET | `/reports/tasks.csv` | 导出任务清单 |
+| GET | `/reports/tasks/{id}/telemetry.csv` | 导出遥测轨迹（流式） |
+| GET | `/reports/events.csv?taskId=` | 导出事件时间线（流式） |
+| GET | `/reports/tasks.csv` | 导出任务清单（流式，游标分页） |
+| GET | `/ops/overview?hours=24` | **运营概览：准时率、失败归因、超时待办、小时趋势** |
+| GET | `/audit?username=&action=&success=&page=&size=` | **审计日志分页查询** |
+| GET | `/audit/{id}` | 审计详情（脱敏后的请求参数） |
+| GET | `/audit/filters` | 审计筛选可选项（出现过的动作与操作者） |
 
 ### WebSocket
 
@@ -327,7 +332,7 @@ sky-dispatch/
 
 ## 6. 前端控制台
 
-Vue 3 + **Ant Design Vue 4** + TypeScript + Vite，5 个页面：
+Vue 3 + **Ant Design Vue 4** + TypeScript + Vite，9 个页面：
 
 | 页面 | 路径 | 内容 |
 | --- | --- | --- |
@@ -336,6 +341,10 @@ Vue 3 + **Ant Design Vue 4** + TypeScript + Vite，5 个页面：
 | **任务管理** | `/tasks` | 任务列表（进度条、计划/实际航程与能耗）· 详情抽屉（字段 + 航路点表 + 事件时间线）· 导出遥测/事件 CSV · 中止任务 |
 | **机队管理** | `/drones` | 机型能力、电量进度条、位置、累计里程与飞行时长 · 注册新机（**机身编号可留空，后端自动编号**；选完机型即显示**能力卡：载重 / 巡航 / 满电航程 / 可用往返半径 / 标称最长飞行**，回答"这架机能飞多远"；**起降点地图点选**，禁飞区/楼群做参照，免得把基地放进禁区）· 手动改状态 · **3D 建模**抽屉（抓取货物过程动画，**外形随型号变化**：轻量四旋翼 / 中型六旋翼 / 重载八旋翼，机身尺寸与货舱数都不同） |
 | **空域管理** | `/airspace` | **页面常驻空域总览地图**：全部空域按类型着色铺在真实底图上，点表格行即定位高亮该区、点地图色块即反选表格行 · 禁飞区/限飞区/走廊/**建筑障碍**增删 · 圆形与多边形两种形状（多边形支持动态增删顶点）· **编码/名称/严重度都可留空**，按区域类型自动生成与推导 · **地图拾取创建**：点击设圆心、拖拽调半径、点击加多边形顶点，自动回填表单（免手填经纬度），已存在空域作参照 |
+| **基础设施** | `/infrastructure` | 充电站桩位/排队/预计等待 · 机巢坪位与地面周转配置 · 战略时隙占用快照 | 
+| **运营中心** | `/ops` | **承诺兑现 + 异常处理闭环**：准时率 / 平均配送时长 / 超时未送达 / 失败订单六张指标卡 · 失败原因 TOP 条形 · 近 12 小时新建/送达趋势 · 待处理列表（失败优先、超时更久优先），失败订单可**按策略一键重派** |
+| **演示中心** | `/demo` | 一键剧本触发（客流高峰 / 运力故障 / 临时禁飞）· 运行历史选择与事件回放 · 事件行可打开**轨迹回放抽屉**（SVG 航线 + 高度/电量剖面 + 播放控制） |
+| **审计日志** | `/audit` | 所有写接口留痕：操作者/角色/动作/目标/路径/结果/耗时/IP · 按人、动作、结果筛选 · 点行查看**脱敏后的请求参数**（password / token 已替换） |
 
 ### 顶部控制条（这一版重点改的地方）
 
@@ -646,14 +655,64 @@ MVP 阶段的自觉取舍（都不是"忘了做"，而是**为了 7 天能演示
 | 仿真运行单实例 | 无法并行对比多套策略 | 每 run 独立引擎上下文，做 A/B 沙盘 |
 | 运行态（充电桩占用/机巢周转/战略时隙）只在进程内 | 后端重启后上一轮演练不接续（启动时自动置为 STOPPED，历史仍可回放） | 把运行态写进 Redis/数据库，支持断点续跑 |
 | 账号只有 admin / viewer 两级 | 无法按页面/操作细分授权 | 接 OIDC/LDAP，按角色+资源授权 |
+| 审计日志只记录接口层写操作 | 定时任务、仿真内部状态变化不在审计范围（仍在事件流里） | 领域事件统一走审计发布器，补齐后台动作 |
+| 指标按抓取时实时 count | 大表场景下 Prometheus 抓取会带来少量查询 | 改缓存值 + 定时刷新，或接入数据库导出器 |
 
 ### 安全边界（当前已具备）
 
 - **登录**：`/api/v1/auth/login` 之外全部 `/api/**` 需要 Bearer 令牌；同一 IP+账号 5 分钟内失败 5 次触发限流（`1006`）。
 - **角色**：`VIEWER` 只能 `GET`，写操作统一返回 `403 / 1007`；前端顶栏显示角色并禁用控制条。
-- **Actuator**：只暴露 `health,info`；除 `/actuator/health` 外均要求登录，`env/metrics` 不再对外。
+- **Actuator**：暴露 `health`、`info`、`metrics`、`prometheus`；除 `/actuator/health` 外均要求登录，`env` 等敏感端点不开放。
 - **WebSocket**：握手校验 `?token=`，并限制 `Origin` 白名单（`sky.websocket.allowed-origins`）。
 - **遥测留存**：每天 03:17 清理早于 `sky.telemetry.retention-days` 的记录，避免时序表无限增长。
+- **审计留痕**：所有写接口（POST/PUT/PATCH/DELETE）写入 `audit_log`，含操作者、角色、IP、结果与耗时，参数中的 password/token 自动脱敏。
+
+---
+
+## 13. 可观测性与工程化
+
+### 业务指标（Prometheus）
+
+`/actuator/prometheus` 需要登录（Bearer 令牌），抓取配置示例：
+
+```yaml
+scrape_configs:
+  - job_name: sky-dispatch
+    metrics_path: /actuator/prometheus
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials: <登录接口拿到的 token>
+    static_configs:
+      - targets: ['sky-dispatch.example.com']
+```
+
+自定义指标：
+
+| 指标 | 含义 |
+| --- | --- |
+| `sky_orders_pending` | 待派订单积压（CREATED / PLANNING / QUEUED） |
+| `sky_orders_failed` | 失败订单数（持续增长说明运力或空域有问题） |
+| `sky_tasks_active` | 占用运力的任务数（待飞/在飞/返航/补能） |
+| `sky_drones_idle` | 空闲无人机数（接近 0 说明运力打满） |
+| `sky_simulation_engine_active` | 引擎是否推进（1/0） |
+| `sky_simulation_sim_time_seconds` | 当前运行的仿真时间 |
+
+另有 Spring Boot 自动提供的 `http.server.requests`（接口耗时/错误率）、JVM 与 HikariCP 指标。
+
+### CI 与端到端测试
+
+- `.github/workflows/ci.yml`：后端 `mvn test`、前端 `type-check` + `build`、端到端冒烟三个 job。
+- Playwright 用例在 `frontend/e2e/`：登录与角色、订单策略对比、运营中心、审计日志、演示中心回放，共 6 条。
+- 本地运行：
+  ```bash
+  # 先起后端（8080）与前端（5173）
+  cd frontend
+  npm run test:e2e          # 用 Playwright 自带 Chromium
+  # 没有下载浏览器时，可复用系统 Chrome：
+  # PowerShell: $env:PW_CHANNEL='chrome'; npm run test:e2e
+  ```
+- E2E 只断言页面结构与文案，不断言订单数量/仿真状态，避免被自动派单与仿真推进影响稳定性。
 
 完整演进路线见 [`docs/01-architecture.md`](docs/01-architecture.md) 第 7 节。
 

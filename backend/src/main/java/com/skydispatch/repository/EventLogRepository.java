@@ -39,4 +39,12 @@ public interface EventLogRepository extends JpaRepository<EventLog, Long> {
 
     /** 运行回放：按仿真时间顺序取某一轮的事件（带分页上限，防止一次拉爆）。 */
     List<EventLog> findByRunIdOrderBySimTimeSAscIdAsc(Long runId, Pageable pageable);
+
+    /** 导出用游标分页（全量，按 id 升序）。 */
+    org.springframework.data.domain.Slice<EventLog> findByIdGreaterThanOrderByIdAsc(
+            Long id, Pageable pageable);
+
+    /** 导出用游标分页（指定任务，按 id 升序）。 */
+    org.springframework.data.domain.Slice<EventLog> findByTaskIdAndIdGreaterThanOrderByIdAsc(
+            Long taskId, Long id, Pageable pageable);
 }

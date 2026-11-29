@@ -10,6 +10,8 @@
     "preview": "vite preview --port 4173",
     "type-check": "vue-tsc --noEmit",
     "check:api": "node scripts/check-api-contract.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
     "fetch:geo": "node scripts/fetch-china-geo.mjs",
     "postinstall": "node scripts/fetch-china-geo.mjs || exit 0"
   },
@@ -25,6 +27,7 @@
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/leaflet": "^1.9.15",
     "@types/node": "^22.10.2",
     "@vitejs/plugin-vue": "^5.2.1",

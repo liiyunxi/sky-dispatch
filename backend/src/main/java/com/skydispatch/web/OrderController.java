@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.domain.enums.OrderStatus;
 import com.skydispatch.domain.enums.Priority;
@@ -52,6 +53,7 @@ public class OrderController {
     }
 
     @PostMapping
+    @Audit(value = "创建订单", target = "ORDER")
     @Operation(summary = "创建订单", description = "订单号自动生成；创建后订单状态为 CREATED，等待派单")
     public ApiResponse<OrderDtos.Response> create(@Valid @RequestBody OrderDtos.CreateRequest request) {
         return ApiResponse.ok(orderService.create(request));
@@ -74,6 +76,7 @@ public class OrderController {
     }
 
     @PostMapping("/{id}/cancel")
+    @Audit(value = "取消订单", target = "ORDER")
     @Operation(summary = "取消订单", description = "仅 CREATED / PLANNING / QUEUED / ASSIGNED 状态可取消")
     public ApiResponse<OrderDtos.Response> cancel(@PathVariable Long id) {
         return ApiResponse.ok(orderService.cancel(id));
@@ -87,11 +90,24 @@ public class OrderController {
     }
 
     @PostMapping("/{id}/dispatch")
+    @Audit(value = "订单派单", target = "ORDER")
     @Operation(summary = "为单个订单派单",
             description = "strategy 可选 NEAREST_AVAILABLE / BATTERY_FIRST / LOAD_BALANCE，缺省用配置默认值")
     public ApiResponse<TaskDtos.DispatchResult> dispatch(
             @PathVariable Long id,
             @RequestParam(required = false) String strategy) {
+        return ApiResponse.ok(dispatchService.dispatchOrder(id, strategy));
+    }
+
+    @PostMapping("/{id}/redispatch")
+    @Audit(value = "重派失败订单", target = "ORDER")
+    @Operation(summary = "重派失败订单",
+            description = "把 FAILED 订单重新打开为待派并按指定策略立即派单；"
+                    + "派单失败时订单保留在待派状态，可换策略再试")
+    public ApiResponse<TaskDtos.DispatchResult> redispatch(
+            @PathVariable Long id,
+            @RequestParam(required = false) String strategy) {
+        orderService.reopen(id);
         return ApiResponse.ok(dispatchService.dispatchOrder(id, strategy));
     }
 }

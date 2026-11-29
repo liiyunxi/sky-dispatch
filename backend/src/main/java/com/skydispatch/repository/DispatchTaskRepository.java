@@ -69,6 +69,9 @@ public interface DispatchTaskRepository extends JpaRepository<DispatchTask, Long
     /** 统计某状态任务数，看板 KPI 用。 */
     long countByStatus(TaskStatus status);
 
+    /** 一次统计多个状态的任务数（可观测性指标用，避免多次 count）。 */
+    long countByStatusIn(Collection<TaskStatus> statuses);
+
     /**
      * 已完成任务的平均耗时。
      *
@@ -121,4 +124,14 @@ public interface DispatchTaskRepository extends JpaRepository<DispatchTask, Long
 
     /** 某订单的全部执行任务（重派会有多条），按 id 倒序。 */
     List<DispatchTask> findByOrderIdOrderByIdDesc(Long orderId);
+
+    /**
+     * 导出用游标分页：{@code id > lastId} 按 id 升序。
+     *
+     * <p>为什么不用 {@code findAll(Pageable)}？offset 翻页在大表上会越翻越慢
+     * （每页都要扫描并丢弃前 N 行）；游标分页始终是索引区间扫描，
+     * 导出百万行也不会随页数变慢。返回 {@link org.springframework.data.domain.Slice}，
+     * 避免每页多一次 count 查询。
+     */
+    org.springframework.data.domain.Slice<DispatchTask> findByIdGreaterThanOrderByIdAsc(Long id, Pageable pageable);
 }

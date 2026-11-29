@@ -47,6 +47,12 @@ frontend/public/geo/
 .pnpm-home/
 .npm-cache/
 
+# Playwright 端到端测试产物
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+
 # ---------------------------------------------------------------------------
 # IDE
 # ---------------------------------------------------------------------------

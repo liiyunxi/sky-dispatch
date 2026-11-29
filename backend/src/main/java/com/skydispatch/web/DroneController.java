@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.domain.enums.DroneStatus;
 import com.skydispatch.dto.DroneDtos;
@@ -33,6 +34,7 @@ public class DroneController {
     }
 
     @PostMapping
+    @Audit(value = "注册无人机", target = "DRONE")
     @Operation(summary = "注册无人机", description = "型号用业务编码引用，例如 SKY-X4")
     public ApiResponse<DroneDtos.Response> register(@Valid @RequestBody DroneDtos.CreateRequest request) {
         return ApiResponse.ok(droneService.register(request));
@@ -51,6 +53,7 @@ public class DroneController {
     }
 
     @PatchMapping("/{id}/status")
+    @Audit(value = "调整无人机状态", target = "DRONE")
     @Operation(summary = "调整无人机状态", description = "用于模拟充电完成、送修、下线等运营动作")
     public ApiResponse<DroneDtos.Response> updateStatus(@PathVariable Long id,
                                                        @Valid @RequestBody DroneDtos.StatusRequest request) {

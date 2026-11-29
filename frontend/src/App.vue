@@ -10,6 +10,8 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   ExperimentOutlined,
+  FileSearchOutlined,
+  FundOutlined,
   GlobalOutlined,
   LogoutOutlined,
   PauseCircleOutlined,
@@ -162,7 +164,9 @@ const menus = [
   { key: '/drones', title: '机队管理', icon: AppstoreOutlined },
   { key: '/airspace', title: '空域管理', icon: GlobalOutlined },
   { key: '/infrastructure', title: '基础设施', icon: ClusterOutlined },
+  { key: '/ops', title: '运营中心', icon: FundOutlined },
   { key: '/demo', title: '演示中心', icon: ExperimentOutlined },
+  { key: '/audit', title: '审计日志', icon: FileSearchOutlined },
 ]
 
 /** 实时通道状态 → 徽标颜色与文案 */

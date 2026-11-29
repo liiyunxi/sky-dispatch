@@ -2,6 +2,9 @@ import { http } from './client'
 import type {
   AirspaceZone,
   AlgorithmHealth,
+  AuditDetail,
+  AuditFilterOptions,
+  AuditItem,
   BatchCompareResult,
   CandidatePreview,
   ChargingStation,
@@ -19,6 +22,7 @@ import type {
   InfrastructureVertiport,
   Kpi,
   EventLogItem,
+  OpsOverview,
   Order,
   OrderCreateRequest,
   OrderStatus,
@@ -87,6 +91,9 @@ export const orderApi = {
   cancel: (id: number) => http.post<Order>(`/orders/${id}/cancel`),
   dispatch: (id: number, strategy?: string) =>
     http.post<DispatchResult>(`/orders/${id}/dispatch`, undefined, { strategy }),
+  /** 重派失败订单：后端先把 FAILED 打开为 CREATED，再按策略立即派单 */
+  redispatch: (id: number, strategy?: string) =>
+    http.post<DispatchResult>(`/orders/${id}/redispatch`, undefined, { strategy }),
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +223,30 @@ export const reportApi = {
   telemetryCsv: (taskId: number) => http.download(`/reports/tasks/${taskId}/telemetry.csv`),
   eventsCsv: (taskId?: number) => http.download('/reports/events.csv', { taskId }),
   tasksCsv: () => http.download('/reports/tasks.csv'),
+}
+
+// ---------------------------------------------------------------------------
+// 运营闭环
+// ---------------------------------------------------------------------------
+export const opsApi = {
+  /** 运营概览：指标 + 失败归因 + 超时待办 + 近 12 小时趋势（静默轮询，避免刷屏） */
+  overview: (hours = 24) => http.get<OpsOverview>('/ops/overview', { hours }, true),
+}
+
+// ---------------------------------------------------------------------------
+// 审计日志
+// ---------------------------------------------------------------------------
+export const auditApi = {
+  list: (params: {
+    username?: string
+    action?: string
+    success?: boolean
+    page?: number
+    size?: number
+  }) => http.get<PageResponse<AuditItem>>('/audit', params),
+  detail: (id: number) => http.get<AuditDetail>(`/audit/${id}`),
+  /** 出现过的动作与操作者，供筛选下拉使用 */
+  filters: () => http.get<AuditFilterOptions>('/audit/filters', undefined, true),
 }
 
 export * from './types'

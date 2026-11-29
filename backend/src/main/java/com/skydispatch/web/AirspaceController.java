@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.dto.AirspaceDtos;
 import com.skydispatch.dto.CommonDtos;
@@ -37,6 +38,7 @@ public class AirspaceController {
     }
 
     @PostMapping("/zones")
+    @Audit(value = "新增空域", target = "ZONE")
     @Operation(summary = "新增空域",
             description = "shapeType=CIRCLE 时填 center + radiusM；shapeType=POLYGON 时填 points（至少 3 个点）")
     public ApiResponse<AirspaceDtos.Response> create(@Valid @RequestBody AirspaceDtos.ZoneRequest request) {
@@ -50,6 +52,7 @@ public class AirspaceController {
     }
 
     @PutMapping("/zones/{id}")
+    @Audit(value = "编辑空域", target = "ZONE")
     @Operation(summary = "编辑空域",
             description = "可修改类型/形状/高度带/仿真时间窗/启停；编码保持不变")
     public ApiResponse<AirspaceDtos.Response> update(@PathVariable Long id,
@@ -58,6 +61,7 @@ public class AirspaceController {
     }
 
     @DeleteMapping("/zones/{id}")
+    @Audit(value = "删除空域", target = "ZONE")
     @Operation(summary = "删除空域")
     public ApiResponse<CommonDtos.OperationResult> delete(@PathVariable Long id) {
         airspaceService.delete(id);

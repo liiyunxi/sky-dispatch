@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.domain.enums.TaskStatus;
 import com.skydispatch.dto.CommonDtos;
@@ -81,6 +82,7 @@ public class TaskController {
     }
 
     @PostMapping("/{id}/abort")
+    @Audit(value = "中止任务", target = "TASK")
     @Operation(summary = "中止任务",
             description = "未起飞的任务中止后订单退回 QUEUED 可重新派单；已在飞的任务中止则订单置为 FAILED")
     public ApiResponse<TaskDtos.Response> abort(@PathVariable Long id,

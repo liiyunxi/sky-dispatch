@@ -24,4 +24,13 @@ public interface TelemetryRepository extends JpaRepository<Telemetry, Long> {
 
     /** 保留策略：删除早于 cutoff 的遥测，返回删除行数（依赖 ts 上的 BRIN 索引）。 */
     int deleteByTsBefore(Instant cutoff);
+
+    /**
+     * 导出用游标分页：某任务、{@code id > lastId}、按 id 升序。
+     *
+     * <p>遥测是最大的表，导出必须边查边写；一次 {@code findByTaskIdOrderByIdAsc}
+     * 会把整条轨迹读进内存，长航程任务很容易把堆撑满。
+     */
+    org.springframework.data.domain.Slice<Telemetry> findByTaskIdAndIdGreaterThanOrderByIdAsc(
+            Long taskId, Long id, org.springframework.data.domain.Pageable pageable);
 }

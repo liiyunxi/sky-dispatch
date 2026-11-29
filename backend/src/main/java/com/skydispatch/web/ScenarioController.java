@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.common.BusinessException;
 import com.skydispatch.dto.ScenarioDtos;
@@ -39,6 +40,7 @@ public class ScenarioController {
     }
 
     @PostMapping("/{key}")
+    @Audit(value = "触发演示剧本", target = "SCENARIO")
     @Operation(summary = "触发演示场景", description = "按业务路径真实创建订单/故障/临时禁飞，并记录 SCENARIO 事件")
     public ApiResponse<ScenarioDtos.Result> trigger(@PathVariable String key) {
         ScenarioDtos.Key scenarioKey;

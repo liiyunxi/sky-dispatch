@@ -1,14 +1,19 @@
 package com.skydispatch.auth;
 
 import com.skydispatch.config.SkyProperties;
+import com.skydispatch.domain.entity.AuditLog;
+import com.skydispatch.repository.AuditLogRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 
 /**
  * API 鉴权与角色过滤器。
@@ -31,12 +36,17 @@ public class AuthFilter extends OncePerRequestFilter {
     /** 通过鉴权后写入 request 的角色（ADMIN / VIEWER）。 */
     public static final String ROLE_ATTRIBUTE = "sky.auth.role";
 
+    private static final Logger log = LoggerFactory.getLogger(AuthFilter.class);
+
     private final SkyProperties properties;
     private final AuthService authService;
+    private final AuditLogRepository auditLogRepository;
 
-    public AuthFilter(SkyProperties properties, AuthService authService) {
+    public AuthFilter(SkyProperties properties, AuthService authService,
+                      AuditLogRepository auditLogRepository) {
         this.properties = properties;
         this.authService = authService;
+        this.auditLogRepository = auditLogRepository;
     }
 
     @Override
@@ -76,6 +86,7 @@ public class AuthFilter extends OncePerRequestFilter {
         }
         // 只读账号禁止一切写操作：GET/HEAD/OPTIONS 之外的方法统一 403
         if (AuthService.ROLE_VIEWER.equals(principal.role()) && isWriteMethod(request.getMethod())) {
+            recordDeniedWrite(request, principal);
             writeJson(response, HttpServletResponse.SC_FORBIDDEN, 1007,
                     "只读账号无操作权限，请使用管理账号登录");
             return;
@@ -83,6 +94,36 @@ public class AuthFilter extends OncePerRequestFilter {
         request.setAttribute(USER_ATTRIBUTE, principal.username());
         request.setAttribute(ROLE_ATTRIBUTE, principal.role());
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * 记录越权写尝试。
+     *
+     * <p>为什么要在过滤器里记、而不是等 Controller 切面：
+     * 越权请求在过滤器就被拦下了，永远进不了 Controller；而"谁试图改什么"
+     * 恰恰是安全审计最该留痕的信息。写入失败只记 warn，绝不因为它影响 403 响应。
+     */
+    private void recordDeniedWrite(HttpServletRequest request, AuthService.Principal principal) {
+        try {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            String ip = forwarded != null && !forwarded.isBlank()
+                    ? forwarded.split(",")[0].trim() : request.getRemoteAddr();
+            auditLogRepository.save(AuditLog.builder()
+                    .ts(Instant.now())
+                    .username(principal.username())
+                    .role(principal.role())
+                    .action("越权写操作")
+                    .httpMethod(request.getMethod())
+                    .path(request.getRequestURI())
+                    .summary("只读账号尝试执行写操作，已被拒绝")
+                    .ip(ip)
+                    .success(false)
+                    .durationMs(0L)
+                    .errorMessage("只读账号无操作权限")
+                    .build());
+        } catch (RuntimeException e) {
+            log.warn("越权审计写入失败（不影响 403 响应）：{}", e.getMessage());
+        }
     }
 
     /** 是否写操作：只读账号对这些方法一律拒绝。 */

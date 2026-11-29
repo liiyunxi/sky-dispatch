@@ -182,11 +182,15 @@ management:
   endpoints:
     web:
       exposure:
-        # 生产只暴露健康与信息；env/metrics 含配置与运行细节，不对公网开放
-        include: health,info
+        # health/info 公开（health 匿名）；metrics/prometheus 也暴露但由 AuthFilter 要求登录，
+        # 供 Prometheus 带 Bearer 令牌抓取长期观测，env 等敏感端点仍然不开放。
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: always
+  metrics:
+    tags:
+      application: sky-dispatch-backend
 
 springdoc:
   # 多个模块都有名为 Response 的 DTO（AirspaceDtos.Response / OrderDtos.Response / TaskDtos.Response），

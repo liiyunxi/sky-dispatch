@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.domain.enums.ConflictStatus;
 import com.skydispatch.dto.DashboardDtos;
@@ -68,6 +69,7 @@ public class DashboardController {
     }
 
     @PostMapping("/conflicts/{id}/resolve")
+    @Audit(value = "解除冲突告警", target = "CONFLICT")
     @Operation(summary = "标记冲突已处理")
     public ApiResponse<DashboardDtos.ConflictView> resolve(@PathVariable Long id,
                                                           @RequestParam(required = false) String resolution) {

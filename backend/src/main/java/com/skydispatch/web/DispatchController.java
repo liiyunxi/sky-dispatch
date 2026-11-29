@@ -1,5 +1,6 @@
 package com.skydispatch.web;
 
+import com.skydispatch.audit.Audit;
 import com.skydispatch.common.ApiResponse;
 import com.skydispatch.dispatch.DispatchStrategyFactory;
 import com.skydispatch.domain.enums.DispatchStrategyType;
@@ -48,6 +49,7 @@ public class DispatchController {
     }
 
     @PostMapping("/orders/{orderId}")
+    @Audit(value = "指定订单派单", target = "ORDER")
     @Operation(summary = "为指定订单派单")
     public ApiResponse<TaskDtos.DispatchResult> dispatchOrder(
             @PathVariable Long orderId,
@@ -56,6 +58,7 @@ public class DispatchController {
     }
 
     @PostMapping("/auto")
+    @Audit(value = "批量派单", target = "ORDER")
     @Operation(summary = "批量派单",
             description = "按「优先级高 → 创建时间早」扫描待派订单，最多处理 limit 单；单个失败不影响其余")
     public ApiResponse<List<TaskDtos.DispatchResult>> dispatchAuto(
