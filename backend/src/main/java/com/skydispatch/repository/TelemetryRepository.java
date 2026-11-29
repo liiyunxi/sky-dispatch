@@ -4,6 +4,7 @@ import com.skydispatch.domain.entity.Telemetry;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -20,4 +21,7 @@ public interface TelemetryRepository extends JpaRepository<Telemetry, Long> {
 
     /** 取某次仿真运行最新的 200 条遥测，供前端实时刷新。 */
     List<Telemetry> findTop200ByRunIdOrderByIdDesc(Long runId);
+
+    /** 保留策略：删除早于 cutoff 的遥测，返回删除行数（依赖 ts 上的 BRIN 索引）。 */
+    int deleteByTsBefore(Instant cutoff);
 }

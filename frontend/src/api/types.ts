@@ -364,6 +364,33 @@ export interface DispatchTask {
   failReason?: string
 }
 
+// ---------------------------------------------------------------------------
+// 轨迹回放
+// ---------------------------------------------------------------------------
+
+export interface TrajectoryPoint {
+  simTimeS: number
+  ts?: string
+  lat: number
+  lon: number
+  altitudeM?: number
+  speedMps?: number
+  headingDeg?: number
+  batteryPct?: number
+  progressPct?: number
+}
+
+export interface TaskTrajectory {
+  taskId: number
+  taskNo: string
+  orderId: number
+  orderNo?: string
+  droneCode?: string
+  startSimTimeS?: number
+  endSimTimeS?: number
+  points: TrajectoryPoint[]
+}
+
 export interface TaskStatusStats {
   /** 任务总数 */
   total: number
@@ -456,6 +483,41 @@ export interface QualifiedDrone {
   activeTaskCount: number
   score: number
   rank: number
+}
+
+// ---------------------------------------------------------------------------
+// 批量派单策略对比（只读预览）
+// ---------------------------------------------------------------------------
+
+export interface BatchCompareOrder {
+  orderId: number
+  orderNo: string
+  assignable: boolean
+  qualifiedCount: number
+  directCount: number
+  relayCount: number
+  bestDroneCode?: string
+  bestScore?: number
+  missionEnergyWh?: number
+  reason?: string
+}
+
+export interface BatchStrategyCompare {
+  strategy: string
+  orderCount: number
+  assignableOrders: number
+  unassignableOrders: number
+  directOrders: number
+  relayOrders: number
+  avgScore: number
+  totalMissionEnergyWh: number
+  totalChargingStops: number
+  orders: BatchCompareOrder[]
+}
+
+export interface BatchCompareResult {
+  orderCount: number
+  strategies: BatchStrategyCompare[]
 }
 
 // ---------------------------------------------------------------------------

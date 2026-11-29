@@ -83,7 +83,7 @@ class AltitudeLayersTest {
                 new SkyProperties.Wind(false, 225, 2.5, 10, 0.14, 0.3, 41, 6, 0.55, 0.6, 2.2,
                         false, 1.05),
                 new SkyProperties.Bootstrap(false),
-                new SkyProperties.Auth(false, "admin", "test", "test-secret", 60),
+                new SkyProperties.Auth(false, "admin", "test", "", "", "test-secret", 60),
                 new SkyProperties.Dynamics(2.5, 0.9, 120.0, 0.5, 2.0, 1.5),
                 new SkyProperties.Charging(80, 0.35),
                 new SkyProperties.Vertiport(4, 45, 15),

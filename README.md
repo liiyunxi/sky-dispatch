@@ -175,6 +175,10 @@ mvn spring-boot:run -Dspring-boot.run.profiles=postgres
 | `VITE_BACKEND_URL` | `http://127.0.0.1:8080` | **前端** Vite 代理目标；后端不在 8080 时用它指过去 |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` | `localhost` / `5432` / `sky_dispatch` | 数据库连接 |
 | `DB_USER` / `DB_PASSWORD` | `sky` / `sky123456` | 数据库账号 |
+| `SKY_AUTH_USERNAME` / `SKY_AUTH_PASSWORD` | `admin` / `sky-dispatch` | 管理账号（可读写） |
+| `SKY_AUTH_VIEWER_USERNAME` / `SKY_AUTH_VIEWER_PASSWORD` | `viewer` / `sky-viewer` | 只读账号（看板与回放）；置空则关闭 |
+| `SKY_TELEMETRY_RETENTION_DAYS` | `7` | 遥测保留天数，`0` 表示不清理 |
+| `SKY_WEBSOCKET_ALLOWED_ORIGINS` | 本地 5173 + 隧道/Render 通配 | WebSocket 握手来源白名单，逗号分隔 |
 
 ---
 
@@ -275,14 +279,17 @@ sky-dispatch/
 | GET | `/airspace/zones` | 空域列表 |
 | GET | `/stations` | 充电站列表（无人机中途补能点） |
 | POST | `/dispatch/auto?strategy=&limit=` | 批量派单 |
+| POST | `/dispatch/compare` | **同一批待派订单在多种策略下的只读对比**（不建任务、不写决策） |
 | GET | `/dispatch/decisions?orderId=` | **调度打分明细与淘汰原因** |
 | GET | `/dispatch/strategies` | 可用策略 |
 | GET | `/tasks?status=&droneId=` | 任务列表 |
 | GET | `/tasks/{id}/waypoints` | 航路点（画航迹用） |
+| GET | `/tasks/{id}/trajectory` | **轨迹回放点（按任务降采样，含高度/电量/进度）** |
 | GET | `/tasks/{id}/events` | **事件时间线（回放用）** |
 | POST | `/tasks/{id}/abort` | 中止任务 |
 | POST | `/simulation/runs` | 启动一轮新仿真 |
 | POST | `/simulation/tick` | **手动步进一拍（教学用）** |
+| GET | `/simulation/runs?page=&size=` | **运行历史（回放选轮次）** |
 | GET | `/simulation/runs/current` | 当前运行状态 |
 | GET | `/dashboard/kpi` | 核心指标 |
 | GET | `/dashboard/drones` | 无人机实时快照（地图打点） |
@@ -637,6 +644,16 @@ MVP 阶段的自觉取舍（都不是"忘了做"，而是**为了 7 天能演示
 | 订单号用"当日计数 + 1" | 并发下单可能撞号 | 改数据库序列 |
 | 冲突去重指纹存在进程内存 | 多实例部署会重复告警 | 指纹移到 Redis |
 | 仿真运行单实例 | 无法并行对比多套策略 | 每 run 独立引擎上下文，做 A/B 沙盘 |
+| 运行态（充电桩占用/机巢周转/战略时隙）只在进程内 | 后端重启后上一轮演练不接续（启动时自动置为 STOPPED，历史仍可回放） | 把运行态写进 Redis/数据库，支持断点续跑 |
+| 账号只有 admin / viewer 两级 | 无法按页面/操作细分授权 | 接 OIDC/LDAP，按角色+资源授权 |
+
+### 安全边界（当前已具备）
+
+- **登录**：`/api/v1/auth/login` 之外全部 `/api/**` 需要 Bearer 令牌；同一 IP+账号 5 分钟内失败 5 次触发限流（`1006`）。
+- **角色**：`VIEWER` 只能 `GET`，写操作统一返回 `403 / 1007`；前端顶栏显示角色并禁用控制条。
+- **Actuator**：只暴露 `health,info`；除 `/actuator/health` 外均要求登录，`env/metrics` 不再对外。
+- **WebSocket**：握手校验 `?token=`，并限制 `Origin` 白名单（`sky.websocket.allowed-origins`）。
+- **遥测留存**：每天 03:17 清理早于 `sky.telemetry.retention-days` 的记录，避免时序表无限增长。
 
 完整演进路线见 [`docs/01-architecture.md`](docs/01-architecture.md) 第 7 节。
 

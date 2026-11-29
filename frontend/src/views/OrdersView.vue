@@ -5,6 +5,7 @@ import dayjs, { type Dayjs } from 'dayjs'
 import { useRoute } from 'vue-router'
 import {
   AimOutlined,
+  CheckCircleOutlined,
   ClockCircleOutlined,
   CopyOutlined,
   DownloadOutlined,
@@ -12,6 +13,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SendOutlined,
+  SwapOutlined,
 } from '@ant-design/icons-vue'
 import {
   airspaceApi,
@@ -20,6 +22,7 @@ import {
   orderApi,
   reportApi,
   type AirspaceZone,
+  type BatchCompareResult,
   type CandidatePreview,
   type DispatchDecision,
   type DispatchTask,
@@ -34,6 +37,7 @@ import {
 } from '@/api'
 import PointPickerMap from '@/components/map/PointPickerMap.vue'
 import { useTelemetry } from '@/store/telemetry'
+import { useAuth } from '@/store/auth'
 import {
   ORDER_STATUS_COLOR,
   ORDER_STATUS_TEXT,
@@ -83,6 +87,8 @@ const filterPriority = ref<Priority | undefined>(undefined)
 
 const { kpi: liveKpi, drones } = useTelemetry()
 const route = useRoute()
+/** 只读账号：建单/派单/取消一律禁用（后端 AuthFilter 仍会兜底 403） */
+const readonly = useAuth().readonly
 
 /** WebSocket 还没推 KPI 时用 REST 兜底，保证首屏流水线不留空白 */
 const fallbackKpi = ref<Kpi | null>(null)
@@ -626,11 +632,13 @@ async function openCandidates(order: Order) {
 const batchLimit = ref(5)
 const batchLoading = ref(false)
 
-async function handleBatchDispatch() {
+async function handleBatchDispatch(strategy?: string) {
+  const chosen = strategy ?? preferredStrategy.value
   batchLoading.value = true
   try {
-    const results = await dispatchApi.autoDispatch(preferredStrategy.value, batchLimit.value)
+    const results = await dispatchApi.autoDispatch(chosen, batchLimit.value)
     const succeeded = results.filter((item) => item.task).length
+    if (strategy) preferredStrategy.value = strategy
     message.success(`批量派单完成：尝试 ${results.length} 单，成功 ${succeeded} 单`)
     resetAndLoad()
   } catch {
@@ -638,6 +646,44 @@ async function handleBatchDispatch() {
   } finally {
     batchLoading.value = false
   }
+}
+
+// ---------------------------------------------------------------------------
+// 批量派单策略对比（只读预览）
+// ---------------------------------------------------------------------------
+
+const compareOpen = ref(false)
+const compareLoading = ref(false)
+const compareResult = ref<BatchCompareResult | null>(null)
+
+async function openCompare(): Promise<void> {
+  compareOpen.value = true
+  compareLoading.value = true
+  compareResult.value = null
+  try {
+    compareResult.value = await dispatchApi.compare(batchLimit.value)
+  } catch {
+    compareResult.value = null
+  } finally {
+    compareLoading.value = false
+  }
+}
+
+/** 推荐策略：可派单数优先，其次平均得分更高者 */
+const recommendedStrategy = computed(() => {
+  const strategies = compareResult.value?.strategies ?? []
+  if (!strategies.length) return null
+  return strategies.reduce((best, current) => {
+    if (current.assignableOrders !== best.assignableOrders) {
+      return current.assignableOrders > best.assignableOrders ? current : best
+    }
+    return current.avgScore > best.avgScore ? current : best
+  }).strategy
+})
+
+function applyStrategy(strategy: string): void {
+  compareOpen.value = false
+  void handleBatchDispatch(strategy)
 }
 
 // ---------------------------------------------------------------------------
@@ -982,8 +1028,17 @@ async function loadZones(): Promise<void> {
 
         <a-select v-model:value="preferredStrategy" style="width: 210px" :options="strategyOptions" />
         <a-input-number v-model:value="batchLimit" :min="1" :max="50" style="width: 80px" />
-        <a-button type="primary" :loading="batchLoading" @click="handleBatchDispatch">
+        <a-button
+          type="primary"
+          :loading="batchLoading"
+          :disabled="readonly"
+          @click="handleBatchDispatch"
+        >
           批量派单
+        </a-button>
+        <a-button @click="openCompare">
+          <template #icon><SwapOutlined /></template>
+          策略对比
         </a-button>
       </a-space>
 
@@ -993,7 +1048,7 @@ async function loadZones(): Promise<void> {
             <template #icon><DownloadOutlined /></template>
             导出任务 CSV
           </a-button>
-          <a-button type="primary" @click="openCreate">
+          <a-button type="primary" :disabled="readonly" @click="openCreate">
             <template #icon><PlusOutlined /></template>
             新建订单
           </a-button>
@@ -1109,7 +1164,7 @@ async function loadZones(): Promise<void> {
             <a-button
               size="small"
               :loading="dispatchingId === order.id"
-              :disabled="!['CREATED', 'QUEUED', 'PLANNING'].includes(order.status)"
+              :disabled="readonly || !['CREATED', 'QUEUED', 'PLANNING'].includes(order.status)"
               @click="handleDispatch(order)"
             >
               <template #icon><SendOutlined /></template>
@@ -1128,13 +1183,13 @@ async function loadZones(): Promise<void> {
               title="确认取消该订单？"
               ok-text="取消订单"
               cancel-text="再想想"
-              :disabled="!['CREATED', 'PLANNING', 'QUEUED', 'ASSIGNED'].includes(order.status)"
+              :disabled="readonly || !['CREATED', 'PLANNING', 'QUEUED', 'ASSIGNED'].includes(order.status)"
               @confirm="handleCancel(order)"
             >
               <a-button
                 size="small"
                 danger
-                :disabled="!['CREATED', 'PLANNING', 'QUEUED', 'ASSIGNED'].includes(order.status)"
+                :disabled="readonly || !['CREATED', 'PLANNING', 'QUEUED', 'ASSIGNED'].includes(order.status)"
               >
                 取消
               </a-button>
@@ -1758,6 +1813,106 @@ async function loadZones(): Promise<void> {
         </template>
       </a-table>
     </a-drawer>
+
+    <!-- ------------------------------ 批量派单策略对比 ------------------------------ -->
+    <a-modal
+      v-model:open="compareOpen"
+      title="批量派单策略对比"
+      :width="1120"
+      :footer="null"
+      centered
+    >
+      <div class="compare-note">
+        对当前待派订单做只读预览：同一批订单分别按三种策略评估候选，不会创建任务；
+        选定策略后再点「按此策略派单」。
+      </div>
+
+      <a-spin :spinning="compareLoading">
+        <template v-if="compareResult && compareResult.strategies.length">
+          <div class="compare-summary text-mono">
+            待派订单 {{ compareResult.orderCount }} 单 · 对比 {{ compareResult.strategies.length }} 种策略
+          </div>
+
+          <div class="compare-grid">
+            <article
+              v-for="strategy in compareResult.strategies"
+              :key="strategy.strategy"
+              class="compare-card"
+              :class="{ recommended: strategy.strategy === recommendedStrategy }"
+            >
+              <header class="compare-head">
+                <span class="compare-name">{{ STRATEGY_TEXT[strategy.strategy] ?? strategy.strategy }}</span>
+                <a-tag v-if="strategy.strategy === recommendedStrategy" color="success">
+                  <template #icon><CheckCircleOutlined /></template>
+                  推荐
+                </a-tag>
+              </header>
+
+              <div class="compare-metrics">
+                <div>
+                  <em>可派 / 待派</em>
+                  <strong>{{ strategy.assignableOrders }} / {{ strategy.orderCount }}</strong>
+                </div>
+                <div>
+                  <em>直飞 / 补能</em>
+                  <strong>{{ strategy.directOrders }} / {{ strategy.relayOrders }}</strong>
+                </div>
+                <div>
+                  <em>平均得分</em>
+                  <strong>{{ Number(strategy.avgScore).toFixed(2) }}</strong>
+                </div>
+                <div>
+                  <em>总任务能耗</em>
+                  <strong>{{ Number(strategy.totalMissionEnergyWh).toFixed(0) }} Wh</strong>
+                </div>
+              </div>
+
+              <div class="compare-bar">
+                <i
+                  :style="{
+                    width: `${strategy.orderCount ? (strategy.assignableOrders / strategy.orderCount) * 100 : 0}%`,
+                  }"
+                />
+              </div>
+
+              <details class="compare-details">
+                <summary>订单明细（{{ strategy.orders.length }} 单）</summary>
+                <div class="compare-orders">
+                  <div
+                    v-for="order in strategy.orders"
+                    :key="order.orderId"
+                    class="compare-order"
+                    :class="{ failed: !order.assignable }"
+                  >
+                    <span class="text-mono">{{ order.orderNo }}</span>
+                    <span v-if="order.assignable" class="compare-best">
+                      {{ order.bestDroneCode }} · 得分 {{ Number(order.bestScore ?? 0).toFixed(1) }}
+                      · {{ order.relayCount > 0 ? `${order.relayCount} 架需补能` : '可直飞' }}
+                    </span>
+                    <span v-else class="compare-reason">{{ order.reason ?? '不可派' }}</span>
+                  </div>
+                </div>
+              </details>
+
+              <a-button
+                type="primary"
+                size="small"
+                block
+                :disabled="readonly || strategy.assignableOrders === 0 || batchLoading"
+                @click="applyStrategy(strategy.strategy)"
+              >
+                按此策略派单
+              </a-button>
+            </article>
+          </div>
+        </template>
+
+        <a-empty
+          v-else-if="!compareLoading"
+          description="当前没有待派订单；可先创建订单或关闭自动派单再试"
+        />
+      </a-spin>
+    </a-modal>
   </div>
 </template>
 
@@ -3215,6 +3370,147 @@ async function loadZones(): Promise<void> {
   .rail-step.is-active .rail-dot,
   .trace-node.is-active .trace-node-dot {
     animation: none;
+  }
+}
+
+/* =============================================================================
+   批量派单策略对比
+   ============================================================================= */
+.compare-note {
+  margin-bottom: 10px;
+  padding: 6px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(150, 199, 232, 0.66);
+  border-left: 2px solid rgba(56, 232, 255, 0.4);
+  background: rgba(56, 232, 255, 0.04);
+}
+
+.compare-summary {
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: rgba(159, 240, 255, 0.75);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.compare-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid rgba(56, 232, 255, 0.16);
+  border-top: 2px solid rgba(56, 232, 255, 0.28);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(13, 32, 50, 0.9), rgba(7, 19, 32, 0.9));
+}
+
+.compare-card.recommended {
+  border-color: rgba(47, 214, 165, 0.55);
+  border-top-color: #2fd6a5;
+  box-shadow: 0 0 18px rgba(47, 214, 165, 0.12);
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compare-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e3f7ff;
+}
+
+.compare-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.compare-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.compare-metrics em {
+  font-size: 9px;
+  font-style: normal;
+  color: rgba(150, 199, 232, 0.5);
+}
+
+.compare-metrics strong {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #dffbff;
+}
+
+.compare-bar {
+  height: 3px;
+  overflow: hidden;
+  background: rgba(56, 232, 255, 0.1);
+}
+
+.compare-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #1677ff, #38e8ff);
+  box-shadow: 0 0 8px rgba(56, 232, 255, 0.7);
+}
+
+.compare-details {
+  font-size: 10px;
+  color: rgba(150, 199, 232, 0.65);
+}
+
+.compare-details summary {
+  cursor: pointer;
+  color: #9fd9f5;
+  outline: none;
+}
+
+.compare-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 170px;
+  overflow-y: auto;
+  margin-top: 5px;
+  padding-right: 4px;
+}
+
+.compare-order {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 5px;
+  border-left: 2px solid rgba(47, 214, 165, 0.35);
+  background: rgba(8, 21, 35, 0.5);
+}
+
+.compare-order.failed {
+  border-left-color: rgba(255, 96, 96, 0.4);
+}
+
+.compare-best {
+  color: rgba(159, 240, 255, 0.7);
+}
+
+.compare-reason {
+  color: #ffb4b4;
+}
+
+@media (max-width: 1000px) {
+  .compare-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

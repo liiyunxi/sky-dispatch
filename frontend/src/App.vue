@@ -41,6 +41,8 @@ const route = useRoute()
 const telemetry = useTelemetry()
 const auth = useAuth()
 const authUsername = auth.username
+/** 只读账号：隐藏/禁用所有写操作入口，真正的强制在 AuthFilter */
+const readonlyRole = auth.readonly
 /** 登录页等 public 路由不套侧栏/顶栏，也不建立实时连接 */
 const isPublicRoute = computed(() => Boolean(route.meta.public))
 
@@ -434,6 +436,21 @@ onUnmounted(() => {
 
             <a-divider class="hud-divider" type="vertical" />
 
+            <!-- 角色徽标：只读账号在大屏投放时一眼可辨，也解释了为什么写按钮是灰的 -->
+            <a-tooltip
+              :title="
+                readonlyRole
+                  ? '只读账号：可查看全部看板与历史回放，下单/派单/改配置会被后端拒绝'
+                  : '管理账号：可读写全部功能'
+              "
+            >
+              <a-tag class="hud-chip" :class="readonlyRole ? 'hud-chip--gold' : 'hud-chip--run'">
+                {{ readonlyRole ? '只读账号' : '管理账号' }}
+              </a-tag>
+            </a-tooltip>
+
+            <a-divider class="hud-divider" type="vertical" />
+
             <!-- 自动派单开关：关掉后订单只排队，派单时机完全由人控制 -->
             <a-tooltip
               title="关闭后引擎不再自动扫单，订单会排队等待；这样「立即批量派单」才是你能看见效果的动作"
@@ -443,6 +460,7 @@ onUnmounted(() => {
                   v-model:checked="autoDispatchOn"
                   size="small"
                   :loading="switchingRun"
+                  :disabled="readonlyRole"
                   @change="handleAutoDispatchChange"
                 />
                 <span class="switch-label">自动派单</span>
@@ -453,7 +471,7 @@ onUnmounted(() => {
               <a-button
                 size="small"
                 :loading="ticking"
-                :disabled="!canStep"
+                :disabled="readonlyRole || !canStep"
                 @click="handleManualTick"
               >
                 <template #icon><StepForwardOutlined /></template>
@@ -465,6 +483,7 @@ onUnmounted(() => {
                 size="small"
                 :type="engineActive ? 'default' : 'primary'"
                 :loading="switchingRun"
+                :disabled="readonlyRole"
                 @click="handleToggleEngine"
               >
                 <template #icon>
@@ -474,7 +493,12 @@ onUnmounted(() => {
                 {{ engineActive ? '暂停仿真' : '继续仿真' }}
               </a-button>
 
-              <a-button size="small" :loading="switchingRun" @click="handleStartRun">
+              <a-button
+                size="small"
+                :loading="switchingRun"
+                :disabled="readonlyRole"
+                @click="handleStartRun"
+              >
                 新建运行
               </a-button>
 

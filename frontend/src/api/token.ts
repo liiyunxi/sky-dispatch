@@ -9,6 +9,7 @@
 
 const TOKEN_KEY = 'sky-dispatch-token'
 const USER_KEY = 'sky-dispatch-user'
+const ROLE_KEY = 'sky-dispatch-role'
 const EXPIRES_KEY = 'sky-dispatch-token-exp'
 
 /** 取 token；已过期则顺手清理并返回 null。 */
@@ -27,6 +28,11 @@ export function getUsername(): string {
   return localStorage.getItem(USER_KEY) || ''
 }
 
+/** 当前角色（ADMIN / VIEWER）；老会话没有记录时按只读处理，前端不会误放写操作。 */
+export function getRole(): 'ADMIN' | 'VIEWER' {
+  return localStorage.getItem(ROLE_KEY) === 'ADMIN' ? 'ADMIN' : 'VIEWER'
+}
+
 /** 是否已登录（含过期判断）。路由守卫用。 */
 export function isAuthenticated(): boolean {
   return getToken() !== null
@@ -37,14 +43,21 @@ export function isAuthenticated(): boolean {
  *
  * @param expiresAt 后端返回的过期时间（epoch 秒）
  */
-export function setAuth(token: string, username: string, expiresAt: number): void {
+export function setAuth(
+  token: string,
+  username: string,
+  role: string,
+  expiresAt: number,
+): void {
   localStorage.setItem(TOKEN_KEY, token)
   localStorage.setItem(USER_KEY, username)
+  localStorage.setItem(ROLE_KEY, role === 'ADMIN' ? 'ADMIN' : 'VIEWER')
   localStorage.setItem(EXPIRES_KEY, String(expiresAt))
 }
 
 export function clearAuth(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+  localStorage.removeItem(ROLE_KEY)
   localStorage.removeItem(EXPIRES_KEY)
 }

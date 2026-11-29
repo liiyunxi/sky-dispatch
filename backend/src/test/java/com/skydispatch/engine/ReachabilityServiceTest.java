@@ -160,7 +160,7 @@ class ReachabilityServiceTest {
                 new SkyProperties.Energy(1.5, 2.5, 0.30, 60.0),
                 wind,
                 new SkyProperties.Bootstrap(true),
-                new SkyProperties.Auth(false, "admin", "test", "test-secret", 60),
+                new SkyProperties.Auth(false, "admin", "test", "", "", "test-secret", 60),
                 new SkyProperties.Dynamics(2.5, 0.9, 120.0, 0.5, 2.0, 1.5),
                 new SkyProperties.Charging(80, 0.35),
                 new SkyProperties.Vertiport(4, 45, 15),

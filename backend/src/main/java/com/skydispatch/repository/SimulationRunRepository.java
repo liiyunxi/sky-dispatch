@@ -2,6 +2,8 @@ package com.skydispatch.repository;
 
 import com.skydispatch.domain.entity.SimulationRun;
 import com.skydispatch.domain.enums.RunStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -23,4 +25,7 @@ public interface SimulationRunRepository extends JpaRepository<SimulationRun, Lo
 
     /** 按状态集合查询，如同时看 RUNNING 与 PAUSED 的运行。 */
     List<SimulationRun> findByStatusIn(Collection<RunStatus> statuses);
+
+    /** 运行历史：按创建时间倒序分页，回放页的运行选择器用。 */
+    Page<SimulationRun> findAllByOrderByIdDesc(Pageable pageable);
 }

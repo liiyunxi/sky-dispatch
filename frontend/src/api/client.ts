@@ -112,6 +112,14 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     )
   }
 
+  // 只读账号越权：后端返回 1007/403。即使调用方要求静默，也必须提示一次，
+  // 否则用户只会看到"点了没反应"，误以为是页面故障
+  if (response.status === 403 || envelope?.code === 1007) {
+    const msg = envelope?.message || '当前账号无操作权限'
+    message.error(msg)
+    throw new ApiError(envelope?.code ?? 1007, msg, response.status)
+  }
+
   if (!response.ok || envelope.code !== 0) {
     const msg = envelope?.message || `请求失败（HTTP ${response.status}）`
     if (!silent) message.error(msg)

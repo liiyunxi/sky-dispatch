@@ -18,6 +18,10 @@ public enum ErrorCode {
     NO_AVAILABLE_DRONE(1004, "没有可用的无人机"),
     /** 未登录、token 过期或账号密码错误 */
     UNAUTHORIZED(1005, "未登录或登录已过期"),
+    /** 请求过于频繁（如登录失败次数超限） */
+    RATE_LIMITED(1006, "请求过于频繁"),
+    /** 已登录但角色不允许该操作（如只读账号尝试写入） */
+    FORBIDDEN(1007, "当前账号无操作权限"),
     /** Python 算法服务连不上或超时 */
     ALGORITHM_UNAVAILABLE(2001, "算法服务不可用"),
     /** 算法服务返回了结果，但规划失败（无可行路径） */

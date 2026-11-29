@@ -5,6 +5,7 @@ import com.skydispatch.domain.enums.TaskStatus;
 import com.skydispatch.dto.CommonDtos;
 import com.skydispatch.dto.TaskDtos;
 import com.skydispatch.service.TaskService;
+import com.skydispatch.service.TrajectoryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Pageable;
@@ -32,9 +33,11 @@ import java.util.List;
 public class TaskController {
 
     private final TaskService taskService;
+    private final TrajectoryService trajectoryService;
 
-    public TaskController(TaskService taskService) {
+    public TaskController(TaskService taskService, TrajectoryService trajectoryService) {
         this.taskService = taskService;
+        this.trajectoryService = trajectoryService;
     }
 
     @GetMapping
@@ -69,6 +72,12 @@ public class TaskController {
     @Operation(summary = "任务事件时间线", description = "按时间升序，回放与故障归因的主要依据")
     public ApiResponse<List<TaskDtos.EventResponse>> events(@PathVariable Long id) {
         return ApiResponse.ok(taskService.events(id));
+    }
+
+    @GetMapping("/{id}/trajectory")
+    @Operation(summary = "任务飞行轨迹", description = "从遥测表还原的降采样航迹，含高度/速度/电量，用于轨迹回放")
+    public ApiResponse<TaskDtos.Trajectory> trajectory(@PathVariable Long id) {
+        return ApiResponse.ok(trajectoryService.byTask(id));
     }
 
     @PostMapping("/{id}/abort")

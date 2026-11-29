@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { message } from 'ant-design-vue'
 import { useRouter } from 'vue-router'
 import {
+  AimOutlined,
   ExperimentOutlined,
   GlobalOutlined,
   InfoCircleOutlined,
@@ -17,13 +18,18 @@ import {
 import {
   scenarioApi,
   simulationApi,
+  taskApi,
   type EventLogItem,
   type EventSeverity,
   type ScenarioInfo,
   type ScenarioKey,
   type ScenarioResult,
   type SimulationReplay,
+  type SimulationRun,
+  type TaskTrajectory,
 } from '@/api'
+import TrajectoryReplay from '@/components/TrajectoryReplay.vue'
+import { useAuth } from '@/store/auth'
 import { useTelemetry } from '@/store/telemetry'
 import {
   EVENT_SEVERITY_COLOR,
@@ -62,6 +68,8 @@ const scenarios = ref<ScenarioInfo[]>([])
 const catalogLoading = ref(false)
 const scenarioLoading = ref<ScenarioKey | null>(null)
 const lastResult = ref<ScenarioResult | null>(null)
+/** 只读账号：剧本会写数据，禁止触发（回放仍然可用） */
+const readonly = useAuth().readonly
 
 const replay = ref<SimulationReplay | null>(null)
 const replayLoading = ref(false)
@@ -70,6 +78,16 @@ const playing = ref(false)
 const speed = ref(4)
 const speedOptions = [1, 2, 4, 8].map((value) => ({ value, label: `${value}x` }))
 let playbackTimer: number | null = null
+
+/** 运行历史与当前选择的轮次 */
+const runs = ref<SimulationRun[]>([])
+const selectedRunId = ref<number | null>(null)
+
+/** 轨迹回放 */
+const trajectoryOpen = ref(false)
+const trajectoryLoading = ref(false)
+const trajectory = ref<TaskTrajectory | null>(null)
+const trajectoryTaskNo = ref('')
 
 const runStatusText = computed(() => RUN_STATUS_TEXT[runStatus.value] ?? runStatus.value)
 const autoDispatch = computed(() => runtimeState.value?.autoDispatchEnabled ?? false)
@@ -121,23 +139,62 @@ async function triggerScenario(info: ScenarioInfo): Promise<void> {
 // 回放
 // ---------------------------------------------------------------------------
 
-async function loadReplay(): Promise<void> {
+async function loadRuns(): Promise<void> {
+  try {
+    const page = await simulationApi.runs(0, 30)
+    runs.value = page.content ?? []
+    if (selectedRunId.value == null) {
+      const currentId = currentRun.value?.id
+      selectedRunId.value = runs.value.some((run) => run.id === currentId)
+        ? (currentId as number)
+        : (runs.value[0]?.id ?? null)
+    }
+  } catch {
+    /* 已提示 */
+  }
+}
+
+async function loadReplay(runId?: number): Promise<void> {
   replayLoading.value = true
   try {
     await refreshRun()
-    const run = currentRun.value
-    if (!run) {
+    if (!runs.value.length) await loadRuns()
+    const targetId = runId ?? selectedRunId.value ?? currentRun.value?.id
+    if (!targetId) {
       replay.value = null
       cursor.value = 0
       return
     }
-    const data = await simulationApi.replay(run.id)
+    selectedRunId.value = targetId
+    const data = await simulationApi.replay(targetId)
     replay.value = data
     cursor.value = Math.round(Number(data.maxSimTimeS ?? 0))
   } catch {
     /* 已提示 */
   } finally {
     replayLoading.value = false
+  }
+}
+
+function handleRunChange(value: unknown): void {
+  const runId = Number(value)
+  if (!Number.isFinite(runId)) return
+  stopPlayback()
+  void loadReplay(runId)
+}
+
+async function openTrajectory(event: EventLogItem): Promise<void> {
+  if (!event.taskId) return
+  trajectoryTaskNo.value = `任务 #${event.taskId}`
+  trajectory.value = null
+  trajectoryOpen.value = true
+  trajectoryLoading.value = true
+  try {
+    trajectory.value = await taskApi.trajectory(event.taskId)
+  } catch {
+    trajectory.value = null
+  } finally {
+    trajectoryLoading.value = false
   }
 }
 
@@ -239,7 +296,9 @@ function goOrderTrace(orderId?: number): void {
 // ---------------------------------------------------------------------------
 
 onMounted(async () => {
-  await Promise.all([loadCatalog(), loadRuntimeState(), loadReplay()])
+  await Promise.all([loadCatalog(), loadRuntimeState(), refreshRun()])
+  await loadRuns()
+  await loadReplay()
 })
 
 onUnmounted(stopPlayback)
@@ -334,6 +393,7 @@ onUnmounted(stopPlayback)
               title="确认触发该演示剧本？触发后会立即改变运行数据。"
               ok-text="触发"
               cancel-text="取消"
+              :disabled="readonly"
               @confirm="triggerScenario(info)"
             >
               <a-button
@@ -341,7 +401,7 @@ onUnmounted(stopPlayback)
                 size="small"
                 class="scenario-button"
                 :loading="scenarioLoading === info.key"
-                :disabled="scenarioLoading !== null"
+                :disabled="readonly || scenarioLoading !== null"
               >
                 触发剧本
               </a-button>
@@ -377,6 +437,17 @@ onUnmounted(stopPlayback)
       <a-spin :spinning="replayLoading">
         <div v-if="replay" class="replay-body">
           <div class="replay-controls">
+            <a-select
+              :value="selectedRunId"
+              class="run-select"
+              size="small"
+              placeholder="选择运行"
+              :options="runs.map((run) => ({
+                value: run.id,
+                label: `#${run.id} · ${run.name} · ${RUN_STATUS_TEXT[run.status] ?? run.status}`,
+              }))"
+              @change="handleRunChange"
+            />
             <a-button type="primary" shape="circle" class="play-button" @click="togglePlayback">
               <template #icon>
                 <PauseCircleOutlined v-if="playing" />
@@ -437,6 +508,15 @@ onUnmounted(stopPlayback)
                 <LinkOutlined />
                 订单 #{{ event.orderId }}
               </button>
+              <button
+                v-if="event.taskId"
+                type="button"
+                class="event-link"
+                @click="openTrajectory(event)"
+              >
+                <AimOutlined />
+                轨迹
+              </button>
             </div>
           </div>
           <a-empty v-else description="当前时间点之前还没有事件；点播放或拖动时间轴" />
@@ -444,6 +524,21 @@ onUnmounted(stopPlayback)
         <a-empty v-else class="replay-empty" description="还没有可回放的运行；请先新建/继续一轮仿真" />
       </a-spin>
     </section>
+
+    <!-- ------------------------------ 轨迹回放抽屉 ------------------------------ -->
+    <a-drawer v-model:open="trajectoryOpen" width="980" class="trajectory-drawer">
+      <template #title>
+        <div class="drawer-title">
+          <AimOutlined class="drawer-icon" />
+          <span>轨迹回放</span>
+          <span class="drawer-sub text-mono">{{ trajectory?.taskNo ?? trajectoryTaskNo }}</span>
+        </div>
+      </template>
+      <a-spin :spinning="trajectoryLoading">
+        <TrajectoryReplay v-if="trajectory" :trajectory="trajectory" />
+        <a-empty v-else-if="!trajectoryLoading" description="该任务暂无轨迹数据" />
+      </a-spin>
+    </a-drawer>
   </div>
 </template>
 
@@ -824,6 +919,10 @@ onUnmounted(stopPlayback)
   width: 84px;
 }
 
+.run-select {
+  width: 280px;
+}
+
 .replay-clock {
   margin-left: 6px;
   font-size: 12px;
@@ -970,6 +1069,25 @@ onUnmounted(stopPlayback)
 
 .replay-empty {
   padding: 40px 0;
+}
+
+.drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawer-icon {
+  color: #38e8ff;
+  filter: drop-shadow(0 0 6px rgba(56, 232, 255, 0.8));
+}
+
+.drawer-sub {
+  margin-left: 4px;
+  padding-left: 8px;
+  font-size: 11px;
+  color: rgba(150, 199, 232, 0.6);
+  border-left: 1px solid rgba(56, 232, 255, 0.2);
 }
 
 @media (max-width: 900px) {

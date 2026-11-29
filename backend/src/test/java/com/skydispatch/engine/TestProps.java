@@ -60,7 +60,7 @@ final class TestProps {
                 new SkyProperties.Energy(1.5, 2.5, 0.30, 60.0),
                 wind,
                 new SkyProperties.Bootstrap(false),
-                new SkyProperties.Auth(false, "admin", "test", "test-secret", 60),
+                new SkyProperties.Auth(false, "admin", "test", "", "", "test-secret", 60),
                 dynamics, charging, vertiport, strategic, fault, telemetry);
     }
 }

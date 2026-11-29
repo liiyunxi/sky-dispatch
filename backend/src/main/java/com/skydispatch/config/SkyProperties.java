@@ -243,6 +243,12 @@ public record SkyProperties(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("admin") String username,
             @DefaultValue("sky-dispatch") String password,
+            /**
+             * 只读账号：可以看所有看板/回放，但不能下单、派单、改配置。
+             * 留空表示不启用只读账号（小型演示只保留一个管理账号）。
+             */
+            @DefaultValue("") String viewerUsername,
+            @DefaultValue("") String viewerPassword,
             @DefaultValue("dev-only-change-me-sky-dispatch-secret-32bytes") String secret,
             @DefaultValue("720") long tokenTtlMinutes
     ) {

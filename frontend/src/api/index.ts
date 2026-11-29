@@ -2,6 +2,7 @@ import { http } from './client'
 import type {
   AirspaceZone,
   AlgorithmHealth,
+  BatchCompareResult,
   CandidatePreview,
   ChargingStation,
   ConflictView,
@@ -35,6 +36,7 @@ import type {
   StrategicSlotSnapshot,
   TaskStatus,
   TaskStatusStats,
+  TaskTrajectory,
   TickResult,
   VertiportUpdateRequest,
   Waypoint,
@@ -143,6 +145,9 @@ export const dispatchApi = {
   /** 搜罗可承接订单的无人机（派单前预览，只返回入围候选） */
   candidates: (orderId: number, strategy?: string) =>
     http.get<CandidatePreview>('/dispatch/candidates', { orderId, strategy }, true),
+  /** 批量派单策略对比（只读，不创建任务） */
+  compare: (limit = 10, strategies?: string[]) =>
+    http.post<BatchCompareResult>('/dispatch/compare', { limit, strategies }),
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +167,8 @@ export const taskApi = {
   get: (id: number) => http.get<DispatchTask>(`/tasks/${id}`),
   waypoints: (id: number) => http.get<Waypoint[]>(`/tasks/${id}/waypoints`),
   events: (id: number) => http.get<EventLogItem[]>(`/tasks/${id}/events`, undefined, true),
+  /** 任务飞行轨迹（遥测降采样），用于轨迹回放 */
+  trajectory: (id: number) => http.get<TaskTrajectory>(`/tasks/${id}/trajectory`, undefined, true),
   abort: (id: number, reason?: string) => http.post<DispatchTask>(`/tasks/${id}/abort`, { reason }),
 }
 
@@ -173,6 +180,9 @@ export const simulationApi = {
     http.post<SimulationRun>('/simulation/runs', body ?? {}),
   stop: (id: number) => http.post<SimulationRun>(`/simulation/runs/${id}/stop`),
   current: () => http.get<SimulationRun | null>('/simulation/runs/current', undefined, true),
+  /** 运行历史（倒序分页），回放页选择历史轮次 */
+  runs: (page = 0, size = 20) =>
+    http.get<PageResponse<SimulationRun>>('/simulation/runs', { page, size }, true),
   tick: () => http.post<TickResult>('/simulation/tick'),
   /** 运行时状态：引擎是否在推进、自动派单是否开启 */
   state: () => http.get<SimulationRuntimeState>('/simulation/state', undefined, true),

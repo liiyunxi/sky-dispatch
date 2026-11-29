@@ -82,6 +82,33 @@ public final class TaskDtos {
         }
     }
 
+    /** 遥测轨迹中的一个采样点。 */
+    public record TrajectoryPoint(
+            BigDecimal simTimeS,
+            Instant ts,
+            Double lat,
+            Double lon,
+            BigDecimal altitudeM,
+            BigDecimal speedMps,
+            BigDecimal headingDeg,
+            BigDecimal batteryPct,
+            BigDecimal progressPct
+    ) {
+    }
+
+    /** 单个任务的完整飞行轨迹（降采样后），用于轨迹回放。 */
+    public record Trajectory(
+            Long taskId,
+            String taskNo,
+            Long orderId,
+            String orderNo,
+            String droneCode,
+            BigDecimal startSimTimeS,
+            BigDecimal endSimTimeS,
+            List<TrajectoryPoint> points
+    ) {
+    }
+
     /** 调度评分明细：解释"为什么选它"。 */
     public record DecisionResponse(
             Long id, Long orderId, Long droneId, String droneCode, String strategy,

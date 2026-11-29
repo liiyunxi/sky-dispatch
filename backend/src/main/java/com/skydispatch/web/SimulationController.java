@@ -4,7 +4,9 @@ import com.skydispatch.common.ApiResponse;
 import com.skydispatch.common.BusinessException;
 import com.skydispatch.config.SkyProperties;
 import com.skydispatch.domain.entity.Drone;
+import com.skydispatch.domain.entity.SimulationRun;
 import com.skydispatch.domain.enums.DroneStatus;
+import com.skydispatch.dto.CommonDtos;
 import com.skydispatch.dto.SimulationDtos;
 import com.skydispatch.engine.FaultInjectionService;
 import com.skydispatch.engine.SimulationEngine;
@@ -16,6 +18,8 @@ import com.skydispatch.service.ReplayService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -124,6 +128,14 @@ public class SimulationController {
     public ApiResponse<SimulationDtos.RunResponse> start(
             @RequestBody(required = false) SimulationDtos.StartRequest request) {
         return ApiResponse.ok(simulationService.toResponse(simulationService.start(request)));
+    }
+
+    @GetMapping("/runs")
+    @Operation(summary = "运行历史", description = "倒序分页返回所有仿真运行，供回放页选择历史轮次")
+    public ApiResponse<CommonDtos.PageResponse<SimulationDtos.RunResponse>> listRuns(
+            @PageableDefault(size = 20) Pageable pageable) {
+        var page = simulationService.listRuns(pageable);
+        return ApiResponse.ok(CommonDtos.PageResponse.of(page, simulationService::toResponse));
     }
 
     @PostMapping("/runs/{id}/stop")

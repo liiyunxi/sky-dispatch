@@ -8,6 +8,8 @@ import com.skydispatch.dto.SimulationDtos;
 import com.skydispatch.repository.SimulationRunRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -140,6 +142,39 @@ public class SimulationService {
     @Transactional(readOnly = true)
     public SimulationRun currentOrNull() {
         return activeRunOrNull();
+    }
+
+    /**
+     * 进程重启后不接续上一轮演练。
+     *
+     * <p>充电桩占用/排队、机巢周转、战略时隙、故障持续状态都是<b>进程内运行态</b>，
+     * 重启即丢（见 {@link #clearRuntimeState(String)}）。如果继续推进上次遗留的
+     * RUNNING 运行，就会出现"飞机状态说在充电站，桩位却没人占"的错位，
+     * 比停下来更糟。因此启动完成时统一收尾成 STOPPED：
+     * 历史遥测与事件都已落库，演示中心仍可完整回放。
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void stopRunsLeftByPreviousProcess() {
+        List<SimulationRun> leftovers = runRepository.findByStatusIn(
+                List.of(RunStatus.RUNNING, RunStatus.PAUSED));
+        if (leftovers.isEmpty()) {
+            return;
+        }
+        for (SimulationRun run : leftovers) {
+            run.setStatus(RunStatus.STOPPED);
+            run.setEndedAt(Instant.now());
+            runRepository.save(run);
+        }
+        log.info("检测到上次进程遗留的 {} 个未结束运行，已标记为 STOPPED："
+                + "运行态不跨进程恢复，历史数据仍可在演示中心回放", leftovers.size());
+    }
+
+    /** 运行历史（倒序分页），回放页用于选择历史轮次。 */
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<SimulationRun> listRuns(
+            org.springframework.data.domain.Pageable pageable) {
+        return runRepository.findAllByOrderByIdDesc(pageable);
     }
 
     /** 查询指定运行。 */
