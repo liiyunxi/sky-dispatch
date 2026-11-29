@@ -405,7 +405,6 @@ onUnmounted(() => {
           <span class="nav-spine" aria-hidden="true" />
           <a-menu
             :selected-keys="selectedKeys"
-            :inline-collapsed="collapsed"
             theme="dark"
             mode="inline"
             @click="onMenuClick"

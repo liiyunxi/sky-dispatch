@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { AirspaceZone, ChargingStation, DroneStatus, OrderPin, TaskStatus, ZoneType } from '@/api'
 import { createDroneModel, disposeObject } from '@/components/drone/droneGeometry'
+import { buildCityScape, disposeCityScape } from '@/components/map/cityScape'
 import { DRONE_STATUS_HEX } from '@/utils/format'
 
 /**
@@ -118,6 +119,10 @@ interface PoseFrame {
   batteryPct?: number
   /** 机型代码：不同型号的机臂数量与机身尺寸不同，按它选外形 */
   modelCode?: string
+  /** 俯仰角（度）：爬升抬头、下降低头，由 DroneMap 的姿态解算给出 */
+  pitchDeg?: number
+  /** 横滚角（度）：协调转弯时压坡度 */
+  rollDeg?: number
 }
 
 const props = withDefaults(
@@ -184,17 +189,23 @@ let droneGroup: THREE.Group | null = null
 let stationGroup: THREE.Group | null = null
 /** 高度层参考面（静态，随视野与开关重建） */
 let altitudeGroup: THREE.Group | null = null
+/** 程序化城市（楼群/道路/树），随视野原点重建 */
+let cityGroup: THREE.Group | null = null
 /** 是否显示高度层参考面 */
 const showAltitudeLayers = ref(true)
 
 interface DroneVisual {
   root: THREE.Group
+  /** 机身（不含地面光环/投影线）：俯仰与横滚只作用在这里 */
+  body: THREE.Group
   rotors: THREE.Group[]
   rotorDiscs: THREE.Mesh[]
   /** 地面状态光环：既是"投影点"也是状态色标识 */
   halo: THREE.Mesh
   /** 地面到机身的连线：直观表达"它现在有多高" */
   tether: THREE.Line
+  /** 尾灯：真实无人机的防撞灯，间歇闪烁 */
+  beacon: THREE.Mesh
 }
 const droneVisuals = new Map<number, DroneVisual>()
 /** 最新一帧数据（渲染循环每次读取） */
@@ -361,7 +372,7 @@ function inView(box: [number, number, number, number]): boolean {
 const ZONE_COLOR: Record<ZoneType, number> = {
   NO_FLY: 0xff4d4f,
   RESTRICTED: 0xfa8c16,
-  BUILDING: 0x64748b,
+  BUILDING: 0x722ed1,
   TERRAIN: 0x8c5a2b,
   CORRIDOR: 0x52c41a,
   WARNING: 0xfaad14,
@@ -374,23 +385,30 @@ function buildZoneMesh(zone: AirspaceZone): THREE.Object3D | null {
   const heightM = Math.max(2, (maxAlt - minAlt) * VERTICAL_EXAGGERATION)
   const baseY = minAlt * VERTICAL_EXAGGERATION
   const isBuilding = zone.zoneType === 'BUILDING'
-  const color = ZONE_COLOR[zone.zoneType] ?? 0xfaad14
+  const isTerrain = zone.zoneType === 'TERRAIN'
+  const color = isTerrain ? 0x55683f : (ZONE_COLOR[zone.zoneType] ?? 0xfaad14)
 
   const group = new THREE.Group()
 
   if (zone.shapeType === 'CIRCLE' && zone.center) {
     const [cx, cz] = project(zone.center.lat, zone.center.lon)
     const r = Math.max(30, Number(zone.radiusM ?? 0))
+    // 山体画成锥形山包（上窄下宽），而不是一根圆柱；
+    // 这是"区域实体化"的一部分：山高、楼高都要看得见
+    const geometry = isTerrain
+      ? new THREE.CylinderGeometry(r * 0.16, r, heightM, 32, 1, false)
+      : new THREE.CylinderGeometry(r, r, heightM, 40, 1, false)
     const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(r, r, heightM, 40, 1, false),
+      geometry,
       new THREE.MeshStandardMaterial({
         color,
-        roughness: isBuilding ? 0.85 : 0.6,
-        metalness: 0.05,
-        transparent: !isBuilding,
-        opacity: isBuilding ? 1 : 0.15,
+        roughness: isBuilding ? 0.85 : isTerrain ? 0.95 : 0.6,
+        metalness: 0.02,
+        // 建筑障碍只留淡紫色体积；山体是实体地形，要能挡住视线
+        transparent: !isTerrain,
+        opacity: isBuilding ? 0.07 : isTerrain ? 1 : 0.15,
         side: THREE.DoubleSide,
-        depthWrite: isBuilding,
+        depthWrite: isTerrain,
       }),
     )
     mesh.position.set(cx, baseY + heightM / 2, cz)
@@ -414,27 +432,71 @@ function buildZoneMesh(zone: AirspaceZone): THREE.Object3D | null {
     geometry,
     new THREE.MeshStandardMaterial({
       color,
-      roughness: isBuilding ? 0.85 : 0.6,
-      metalness: 0.05,
-      transparent: !isBuilding,
-      opacity: isBuilding ? 1 : 0.15,
+      roughness: isBuilding ? 0.85 : isTerrain ? 0.95 : 0.6,
+      metalness: 0.02,
+      transparent: !isTerrain,
+      opacity: isBuilding ? 0.07 : isTerrain ? 1 : 0.15,
       side: THREE.DoubleSide,
-      depthWrite: isBuilding,
+      depthWrite: isTerrain,
     }),
   )
   mesh.position.y = baseY
   group.add(mesh)
 
-  // 建筑加描边：挤出的盒子没有边框会糊成一团，看不清楼群的分界
+  // 楼群限高区描边：只画轮廓，里面的高楼由程序化城市提供
   if (isBuilding) {
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(geometry, 30),
-      new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.5 }),
+      new THREE.LineBasicMaterial({ color: 0x9d7bff, transparent: true, opacity: 0.45 }),
     )
     edges.position.y = baseY
     group.add(edges)
   }
   return group
+}
+
+/** 城市生成签名：原点/视野/空域变化才重建，避免航路 20 秒刷新把整座城重新生成 */
+let citySignature = ''
+
+/**
+ * 按当前原点与空域同步程序化城市。
+ *
+ * <p>城市是"高度参照物"：没有楼，120m 与 12m 在画面上没有区别。
+ * 生成成本不低（贴图 + 几百个实例），所以只在签名变化时重建。
+ */
+function syncCity(): void {
+  const world = worldGroup
+  if (!world || !scene) return
+  const zoneSignature = props.zones
+    .map((zone) => `${zone.code}:${zone.shapeType}:${zone.maxAltitudeM}`)
+    .join('|')
+  const signature = `${originLat.toFixed(5)}:${originLon.toFixed(5)}:${Math.round(spanM)}:${zoneSignature}`
+  if (cityGroup && signature === citySignature) return
+  if (cityGroup) {
+    world.remove(cityGroup)
+    disposeCityScape(cityGroup)
+    cityGroup = null
+  }
+  const clearings = [
+    ...(props.stations ?? [])
+      .filter((station) => Number.isFinite(station.lat) && Number.isFinite(station.lon))
+      .map((station) => ({ lat: station.lat, lon: station.lon, radiusM: 230 })),
+    // 订单取送货点也要留空：无人机要在这里降落，不能被楼盖住
+    ...(props.orderPins ?? []).flatMap((pin) => [
+      { lat: pin.pickupLat, lon: pin.pickupLon, radiusM: 150 },
+      { lat: pin.dropoffLat, lon: pin.dropoffLon, radiusM: 150 },
+    ]),
+  ]
+  cityGroup = buildCityScape({
+    originLat,
+    originLon,
+    spanM,
+    verticalExaggeration: VERTICAL_EXAGGERATION,
+    zones: props.zones,
+    clearings,
+  })
+  world.add(cityGroup)
+  citySignature = signature
 }
 
 function rebuildStatic(): void {
@@ -491,6 +553,9 @@ function rebuildStatic(): void {
   )
   groundGroup.add(axis)
   world.add(groundGroup)
+
+  // 城市不随航路/订单的低频刷新重建：只有原点、视野或空域变化才重新生成
+  syncCity()
 
   // ---- 高度层参考面：每条巡航高度层一片半透明水平面 + 边框 ----
   altitudeGroup = new THREE.Group()
@@ -663,7 +728,23 @@ function createDroneVisual(modelCode?: string): DroneVisual {
   parts.group.scale.setScalar(bodyScale)
   root.add(parts.group)
 
-  return { root, rotors: parts.rotors, rotorDiscs: parts.rotorDiscs, halo, tether }
+  // 防撞灯：小小的红色尾灯，闪烁比静止更像"在飞"
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(DRONE_SIZE_M * 0.075, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xff3b30 }),
+  )
+  beacon.position.set(0, DRONE_SIZE_M * 0.1, -DRONE_SIZE_M * 0.16)
+  root.add(beacon)
+
+  return {
+    root,
+    body: parts.group,
+    rotors: parts.rotors,
+    rotorDiscs: parts.rotorDiscs,
+    halo,
+    tether,
+    beacon,
+  }
 }
 
 /** 把一架飞机从场景里摘掉并释放它的几何体/材质（机身 + 地面光环 + 高度投影线） */
@@ -718,6 +799,13 @@ function updateFrames(frames: PoseFrame[]): void {
     visual.root.rotation.y = Math.PI - headingRad
     visual.root.scale.setScalar(scale)
 
+    // 姿态：爬升抬头 / 下降低头 / 转弯压坡度。
+    // 只转机身，地面光环与投影线保持水平，否则"投影点"会跟着歪。
+    visual.body.rotation.x = THREE.MathUtils.degToRad(-(frame.pitchDeg ?? 0))
+    visual.body.rotation.z = THREE.MathUtils.degToRad(-(frame.rollDeg ?? 0))
+    // 防撞灯：按固定频率闪，停下时也保持可辨识
+    visual.beacon.visible = Math.sin(rotorPhase * 2.4) > 0.15
+
     visual.halo.position.set(x, 1.2, z)
     const haloMat = visual.halo.material as THREE.MeshBasicMaterial
     haloMat.color.set(DRONE_STATUS_HEX[(frame.status as DroneStatus) ?? 'IDLE'] ?? '#1677ff')
@@ -767,19 +855,21 @@ function updateFrames(frames: PoseFrame[]): void {
 
 function applyPreset(): void {
   if (!camera || !controls) return
-  const distance = Math.max(900, Math.min(spanM * 1.1, 14000))
+  // 相机距离按视野跨度收敛：以前 1.1×跨度太远，楼群在画面上只有几像素，
+  // 看不出"高楼大厦"；现在默认镜头更贴近城市中心，靠「范围 +」再看全局。
+  const distance = Math.max(900, Math.min(spanM * 0.42, 11_000))
   // 相机高度要加上地面基准海拔：不加的话，成都/太原这类高海拔城市会"相机埋在地面下"
   const base = baseElevationM * VERTICAL_EXAGGERATION
   if (preset === 'top') {
-    camera.position.set(0, base + distance * 1.35, 0.01)
+    camera.position.set(0, base + distance * 1.3, 0.01)
   } else if (preset === 'close') {
     // 贴近：低角度近距离，看得清单架飞机的旋翼与它脚下的楼顶
-    camera.position.set(distance * 0.17, base + distance * 0.13, distance * 0.22)
+    camera.position.set(distance * 0.18, base + distance * 0.12, distance * 0.24)
   } else {
-    // 斜视：约 40° 俯角，城市与楼群层次最清楚
-    camera.position.set(distance * 0.52, base + distance * 0.6, distance * 0.72)
+    // 斜视：约 35° 俯角，能看到楼群天际线与街道纵深
+    camera.position.set(distance * 0.55, base + distance * 0.5, distance * 0.78)
   }
-  controls.target.set(0, base + 120, 0)
+  controls.target.set(0, base + 140, 0)
   controls.update()
   presetApplied = true
 }
@@ -1136,6 +1226,11 @@ onBeforeUnmount(() => {
   renderer?.domElement.removeEventListener('click', onCanvasClick)
   controls?.dispose()
   droneVisuals.clear()
+  // 城市贴图（窗光 CanvasTexture）不会被 disposeObject 处理，单独释放
+  if (cityGroup) {
+    disposeCityScape(cityGroup)
+    cityGroup = null
+  }
   if (scene) disposeObject(scene)
   renderer?.dispose()
   renderer?.domElement.remove()
