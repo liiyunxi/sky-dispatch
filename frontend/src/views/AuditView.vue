@@ -136,6 +136,24 @@ async function openDetail(row: AuditItem): Promise<void> {
   }
 }
 
+/**
+ * 行属性：点击打开详情，同时支持键盘（Tab 聚焦 + Enter/Space）。
+ *
+ * 表格行默认不可聚焦，只用鼠标能打开详情的话，键盘用户的"查看审计详情"就断了。
+ */
+function rowProps(record: AuditItem) {
+  return {
+    tabindex: 0,
+    onClick: () => void openDetail(record),
+    onKeydown: (event: KeyboardEvent) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        void openDetail(record)
+      }
+    },
+  }
+}
+
 onMounted(() => {
   void load()
   void loadOptions()
@@ -199,7 +217,7 @@ onMounted(() => {
         pageSizeOptions: ['20', '50', '100'],
         showTotal: (total: number) => `共 ${total} 条`,
       }"
-      :custom-row="(record: AuditItem) => ({ onClick: () => openDetail(record) })"
+      :custom-row="rowProps"
       @change="handleTableChange"
     >
       <template #bodyCell="{ column, record }">

@@ -51,6 +51,9 @@ jobs:
       - name: 生产构建
         working-directory: frontend
         run: npm run build
+      - name: 构建体积预算
+        working-directory: frontend
+        run: npm run check:bundle
 
   e2e:
     name: 端到端冒烟

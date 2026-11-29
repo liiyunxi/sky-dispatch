@@ -16,7 +16,8 @@ export async function login(
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.locator('button[type="submit"]').click()
-  await expect(page.locator('.brand-title')).toBeVisible({ timeout: 20_000 })
+  // 登录页不渲染侧栏；侧栏出现即代表已进入主应用（折叠状态下品牌文字会隐藏，不能等它）
+  await expect(page.locator('.app-sider')).toBeVisible({ timeout: 20_000 })
 }
 
 /** 退出登录：顶栏退出按钮是图标按钮，用类名定位。 */

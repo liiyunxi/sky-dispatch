@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message, theme as antTheme } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
@@ -9,11 +9,14 @@ import {
   CarryOutOutlined,
   ClusterOutlined,
   DashboardOutlined,
+  DeploymentUnitOutlined,
   ExperimentOutlined,
   FileSearchOutlined,
   FundOutlined,
   GlobalOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ProfileOutlined,
@@ -140,6 +143,24 @@ const algorithmBadge = computed<{ color: string; text: string; tip: string }>(()
 const ticking = ref(false)
 const switchingRun = ref(false)
 
+/**
+ * 侧栏折叠：宽屏默认展开，窄屏（<1180px）自动收起。
+ *
+ * 只在"跨越断点"时自动切换，断点区间内保留用户的手动选择——
+ * 否则用户在小屏手动展开后，随便一次 resize 就被收回去，体验很差。
+ */
+const COLLAPSE_BREAKPOINT = 1180
+const isNarrow = ref(window.innerWidth < COLLAPSE_BREAKPOINT)
+const collapsed = ref(isNarrow.value)
+
+function syncSidebar(): void {
+  const narrow = window.innerWidth < COLLAPSE_BREAKPOINT
+  if (narrow !== isNarrow.value) {
+    isNarrow.value = narrow
+    collapsed.value = narrow
+  }
+}
+
 /** 引擎是否在推进（决定按钮显示「暂停仿真」还是「继续仿真」） */
 const engineActive = computed(() => runtimeState.value?.engineActive ?? false)
 /** 自动派单开关（本地镜像，变更后立刻写回后端） */
@@ -165,6 +186,7 @@ const menus = [
   { key: '/airspace', title: '空域管理', icon: GlobalOutlined },
   { key: '/infrastructure', title: '基础设施', icon: ClusterOutlined },
   { key: '/ops', title: '运营中心', icon: FundOutlined },
+  { key: '/algorithms', title: '算法中心', icon: DeploymentUnitOutlined },
   { key: '/demo', title: '演示中心', icon: ExperimentOutlined },
   { key: '/audit', title: '审计日志', icon: FileSearchOutlined },
 ]
@@ -343,7 +365,12 @@ watch(
   { immediate: true },
 )
 
+onMounted(() => {
+  window.addEventListener('resize', syncSidebar)
+})
+
 onUnmounted(() => {
+  window.removeEventListener('resize', syncSidebar)
   stopTelemetry()
 })
 </script>
@@ -356,7 +383,13 @@ onUnmounted(() => {
 
     <a-layout v-else class="app-layout">
       <!-- ------------------------------ 左侧导航 ------------------------------ -->
-      <a-layout-sider :width="208" theme="dark" class="app-sider">
+      <a-layout-sider
+        :width="208"
+        :collapsed-width="56"
+        :collapsed="collapsed"
+        theme="dark"
+        class="app-sider"
+      >
         <!-- 纯装饰层：纵向自检扫描 + 右缘刻度导轨（不参与布局与交互） -->
         <span class="sider-sweep" aria-hidden="true" />
         <span class="sider-ruler" aria-hidden="true" />
@@ -372,6 +405,7 @@ onUnmounted(() => {
           <span class="nav-spine" aria-hidden="true" />
           <a-menu
             :selected-keys="selectedKeys"
+            :inline-collapsed="collapsed"
             theme="dark"
             mode="inline"
             @click="onMenuClick"
@@ -404,6 +438,16 @@ onUnmounted(() => {
           <span class="hud-corner hud-corner--rb" aria-hidden="true" />
 
           <div class="header-left">
+            <!-- 侧栏折叠：窄屏自动收起，宽屏可手动收起把空间让给态势地图 -->
+            <a-tooltip :title="collapsed ? '展开导航' : '收起导航'">
+              <a-button size="small" type="text" class="collapse-btn" @click="collapsed = !collapsed">
+                <template #icon>
+                  <MenuUnfoldOutlined v-if="collapsed" />
+                  <MenuFoldOutlined v-else />
+                </template>
+              </a-button>
+            </a-tooltip>
+            <a-divider class="hud-divider" type="vertical" />
             <a-badge class="hud-status" :status="channelStatus.color" :text="channelStatus.text" />
             <a-divider class="hud-divider" type="vertical" />
             <span class="hud-label">在线客户端</span>
@@ -1383,5 +1427,36 @@ onUnmounted(() => {
 
 .logout-btn:hover {
   color: #ff9a9a !important;
+}
+
+/* -----------------------------------------------------------------------------
+   侧栏折叠态
+   收起后只保留铭牌与图标：品牌文字、底部频谱都没有空间，硬塞会挤成竖排。
+   ----------------------------------------------------------------------------- */
+.app-sider.ant-layout-sider-collapsed .brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.app-sider.ant-layout-sider-collapsed .brand-text {
+  display: none;
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-signal {
+  display: none;
+}
+
+/* 折叠时导航项的左右留白归零，图标才能在 56px 里居中 */
+.app-sider.ant-layout-sider-collapsed :deep(.ant-menu-item) {
+  width: calc(100% - 8px);
+  margin: 4px;
+}
+
+.collapse-btn {
+  color: rgba(159, 199, 232, 0.78);
+}
+
+.collapse-btn:hover {
+  color: #9ff0ff !important;
 }
 </style>

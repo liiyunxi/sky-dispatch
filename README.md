@@ -31,6 +31,7 @@
 - [10. 常见问题](#10-常见问题)
 - [11. 文档索引](#11-文档索引)
 - [12. 已知限制与演进](#12-已知限制与演进)
+- [13. 可观测性与工程化](#13-可观测性与工程化)
 
 ---
 
@@ -196,13 +197,15 @@ sky-dispatch/
 │   ├── 03-api-contract.md          ★ Java 与 Python 的唯一接口契约
 │   ├── 04-scheduling-flow.md       ★ 最简调度流程（下单→完成全过程）
 │   ├── 05-7day-plan.md             7 天任务清单与验收标准
-│   └── 06-algorithm-notes.md       A* 与冲突检测的算法细节
+│   ├── 06-algorithm-notes.md       A* 与冲突检测的算法细节
+│   └── 08-performance.md           API 压测基线与构建体积预算
 │
 ├── db/                             数据库资产（SQL 只有这一份）
 │   ├── migration/
 │   │   ├── V1__init_schema.sql     12 张表 + 2 个视图 + 触发器
 │   │   ├── V2__seed_data.sql       演示数据（幂等）
-│   │   └── V3__charging_station.sql 充电站表 + 状态枚举补齐（CHARGING / BUILDING）
+│   │   ├── V3__charging_station.sql 充电站表 + 状态枚举补齐（CHARGING / BUILDING）
+│   │   └── V7__audit_log.sql       审计日志表 + 三条查询索引
 │   └── postgis/
 │       └── V3__postgis_enrichment.sql  可选：geometry 列 + GIST + 空间函数
 │
@@ -253,6 +256,7 @@ sky-dispatch/
 │
 └── tools/                          零构建工具
     ├── dashboard.html              备用调试看板（无需 Node 环境）
+    ├── load-test.mjs               API 压测基线（只压读接口）
     └── smoke-test.ps1              端到端冒烟测试
 ```
 
@@ -636,6 +640,7 @@ pnpm 在部分 Windows 环境下用 junction 建立 `node_modules`，Node 的 ES
 | [`docs/05-7day-plan.md`](docs/05-7day-plan.md) | 7 天任务清单、验收标准、风险与应对 | 要排期或验收 |
 | [`docs/06-algorithm-notes.md`](docs/06-algorithm-notes.md) | A* 与冲突检测的算法细节、参数调优 | 要改算法 |
 | [`docs/07-frontend.md`](docs/07-frontend.md) | **前端说明**：技术选型、目录结构、页面说明、实时通道与地图性能、Nginx 部署 | 要改前端或部署 |
+| [`docs/08-performance.md`](docs/08-performance.md) | **性能基线**：API 压测方法与本机结果、构建体积预算与复测方式 | 要做性能回归 |
 
 ---
 
@@ -702,8 +707,8 @@ scrape_configs:
 
 ### CI 与端到端测试
 
-- `.github/workflows/ci.yml`：后端 `mvn test`、前端 `type-check` + `build`、端到端冒烟三个 job。
-- Playwright 用例在 `frontend/e2e/`：登录与角色、订单策略对比、运营中心、审计日志、演示中心回放，共 6 条。
+- `.github/workflows/ci.yml`：后端 `mvn test`、前端 `type-check` + `build` + 体积预算、端到端冒烟三个 job。
+- Playwright 用例在 `frontend/e2e/`：登录与角色、布局折叠、订单策略对比、运营中心、审计日志、演示中心回放，共 8 条。
 - 本地运行：
   ```bash
   # 先起后端（8080）与前端（5173）
@@ -713,6 +718,25 @@ scrape_configs:
   # PowerShell: $env:PW_CHANNEL='chrome'; npm run test:e2e
   ```
 - E2E 只断言页面结构与文案，不断言订单数量/仿真状态，避免被自动派单与仿真推进影响稳定性。
+
+### 性能基线与体积预算
+
+- API 压测：`node tools/load-test.mjs --concurrency 8 --duration 10`（只压读接口，零依赖）。
+- 构建体积：`npm run build && npm run check:bundle`，单文件 1700 KB / gzip 550 KB、总量 5000 KB 为硬阈值，超限会让 CI 失败。
+- 本机基线（2026-11-29）：读接口 p95 5.7~16.4 ms、约 1,247 req/s；产物合计 3,377 KB / gzip 1,041 KB。
+- 完整数字与复测方法见 [`docs/08-performance.md`](docs/08-performance.md)。
+
+### 依赖与安全
+
+- 前端 `npm audit`：**0 漏洞**（已升级 Vite、vue-tsc，ECharts 升至 6.1.0 修复 XSS 公告）。
+- 后端依赖版本由 Spring Boot 3.4.1 BOM 统一管理，未显式锁定冲突版本。
+- 依赖升级属于可回归改动：升级后跑 `type-check` + `build` + E2E 即可验证；ECharts 大版本升级还需肉眼确认看板图表。
+
+### 窄屏与键盘可用性
+
+- 侧栏在窗口宽度 < 1180px 时自动收起，顶栏提供折叠按钮；断点区间内保留用户手动选择。
+- 全站 `:focus-visible` 统一青色焦点环；审计日志表格行可 Tab 聚焦并用 Enter / Space 打开详情。
+- 1300px 以下收紧内容留白，900px 以下进入紧凑模式，笔记本与窄屏投影都能完整操作。
 
 完整演进路线见 [`docs/01-architecture.md`](docs/01-architecture.md) 第 7 节。
 

@@ -64,19 +64,27 @@ com.skydispatch
 ├── config/                          配置
 │   ├── SkyProperties                sky.* 配置绑定（record + @DefaultValue）
 │   ├── RestClientConfig             调用算法服务的 RestClient（含超时）
-│   └── WebSocketConfig              注册 /ws/telemetry
+│   ├── WebSocketConfig              注册 /ws/telemetry（Origin 白名单）
+│   └── SkyMetricsBinder             Micrometer 业务指标（待派/失败/活动任务/空闲机/仿真）
 │
 ├── domain/
-│   ├── entity/                      12 个 JPA 实体（对应 12 张表）
+│   ├── entity/                      16 个 JPA 实体（含 audit_log）
 │   └── enums/                       13 个枚举（状态机与类型）
 │
-├── repository/                      12 个 Spring Data JPA 仓储
+├── repository/                      16 个 Spring Data JPA 仓储
 │
 ├── dto/                             对外契约（record 容器，按聚合分组）
 │   ├── CommonDtos                   GeoDto / PageResponse / OperationResult
 │   ├── OrderDtos / DroneDtos / AirspaceDtos / TaskDtos / SimulationDtos
 │   ├── DashboardDtos                Kpi / DroneFrame / Snapshot / ConflictView
+│   ├── OpsDtos / AuditDtos          运营概览与审计日志
+│   ├── BatchDispatchDtos            批量策略对比
 │   └── algorithm/AlgorithmDtos      与 Python 服务的请求/响应模型
+│
+├── audit/                           操作审计（与业务事件分离）
+│   ├── Audit                        写接口注解（动作中文名 + 目标类型）
+│   ├── AuditAspect                  AOP 拦截写接口，成功/失败都留痕
+│   └── AuditLogService              独立事务写入 + 查询（失败不影响业务）
 │
 ├── dispatch/                        派单策略（开闭原则实践）
 │   ├── DispatchStrategy             接口：type / score / comparator
@@ -94,17 +102,23 @@ com.skydispatch
 │   └── EnergyModel                  电量消耗模型（巡航 + 载重惩罚 + 起降悬停）
 │
 ├── service/                         业务服务
-│   ├── OrderService                 下单/查询/取消 + 订单状态机
+│   ├── OrderService                 下单/查询/取消/重开失败单 + 订单状态机
 │   ├── DroneService                 机队台账与状态
 │   ├── AirspaceService              空域 CRUD + 空域→障碍物转换（WKT 互转）
 │   ├── RouteService                 航线规划（组装请求→调算法→落库）
 │   ├── DispatchService              派单决策（硬条件筛选 + 策略排序 + 决策留痕）
-│   ├── TaskService                  任务查询/航路点/中止
+│   ├── DispatchBatchService         批量派单（逐单事务，单失败不影响其余）
+│   ├── BatchComparisonService       多策略只读对比（复用 previewCandidates）
+│   ├── TaskService                  任务查询/航路点/中止/态势统计
+│   ├── TrajectoryService            轨迹回放（按任务降采样）
 │   ├── TelemetryService             遥测落库（降采样）
+│   ├── TelemetryRetentionService    遥测保留清理（每日 03:17）
 │   ├── ConflictService              冲突检测（调算法 + 指纹去重）
 │   ├── DashboardService             指标聚合
+│   ├── OpsService                   运营闭环（准时率/失败归因/超时待办/趋势）
+│   ├── ReplayService / ScenarioService   运行回放与演示剧本
 │   ├── EventService                 事件记账（唯一写 event_log 的地方）
-│   └── ReportService                CSV 导出（BOM + 转义）
+│   └── ReportService                CSV 流式导出（游标分页 + BOM + 转义）
 │
 ├── event/                           领域事件
 │   ├── SkyEvent                     事件载体
@@ -118,10 +132,12 @@ com.skydispatch
 │   ├── TelemetryBroadcaster         会话管理与广播（慢客户端隔离）
 │   └── TelemetryWebSocketHandler    /ws/telemetry 端点
 │
-├── web/                             8 个 REST 控制器
+├── web/                             13 个 REST 控制器
 │   ├── OrderController / DroneController / AirspaceController
 │   ├── DispatchController / TaskController / SimulationController
-│   ├── DashboardController / ReportController
+│   ├── DashboardController / ReportController / StationController
+│   ├── InfrastructureController / ScenarioController
+│   └── OpsController / AuditController
 │
 └── bootstrap/
     └── DemoDataSeeder               演示数据（dev profile 一键可跑）
@@ -133,6 +149,8 @@ com.skydispatch
 web ──▶ service ──▶ repository ──▶ entity
          │  ▲
          │  └── dispatch（策略）· engine（仿真）· integration（外部服务）
+         └─ audit（切面，旁路写入独立事务）
+```
          └──▶ event ──▶ ws
 ```
 
@@ -207,15 +225,26 @@ POST /api/v1/orders/{id}/dispatch
 前端与后端也可以分机部署：生产用 Nginx 托管 `frontend/dist` 并把 `/api`、`/ws` 转发到后端
 （配置示例见 [`07-frontend.md`](07-frontend.md) 第 6 节），这样仍然不需要开 CORS。
 
-## 7. 演进路线（MVP 之后）
+## 7. 演进路线
+
+已完成（相对早期 MVP）：
+
+| 事项 | 状态 |
+| --- | --- |
+| 派单事务拆分（只读准备 → 事务外规划 → 短写事务复核） | 已完成 |
+| 订单号/任务号改数据库序列 | 已完成 |
+| 多高度层（按无人机 id 固定分层） | 已完成 |
+| 飞行动力学积分 + 风场 + 非线性能耗 | 已完成 |
+| 前端正式控制台（看板 / 订单 / 任务 / 机队 / 空域 / 基础设施 / 运营 / 演示 / 审计） | 已完成 |
+| 观测性（Prometheus 指标 + 仿真慢拍统计 + 审计留痕） | 已完成 |
+| 运行回放与轨迹回放 | 已完成 |
+
+仍待推进：
 
 | 优先级 | 事项 | 说明 |
 | --- | --- | --- |
-| P0 | 派单事务拆分 | 把"算法服务 HTTP 调用"移出数据库事务，避免长事务占用连接 |
-| P0 | 冲突消解 | 现在只**检测**冲突，不**解决**。需要加高度层分配 / 速度调节 / 等待 |
-| P1 | 订单号改序列 | 当前 `当日计数+1` 在并发下会撞号，改用 `CREATE SEQUENCE` |
+| P0 | 冲突消解 | 现在只**检测**冲突，不**解决**；需要加高度层动态分配 / 速度调节 / 等待 |
 | P1 | 并行沙盘 | 同时跑多套策略做 A/B 对比，需要把引擎状态从单例改成"每 run 一个上下文" |
-| P1 | 多高度层 | 现在所有飞机都在 80m，冲突会很频繁；引入高度层是关键 |
-| P2 | 前端工程化 | Vue3 + ECharts 正式看板，替换 `tools/dashboard.html` |
-| P2 | 时效性优化 | 引入"超时风险"评分，把准时率纳入派单目标 |
-| P2 | 观测性 | Prometheus 指标 + 派单耗时分布 + 算法服务 P99 延迟 |
+| P1 | 运行态跨进程恢复 | 充电桩占用 / 机巢周转 / 战略时隙在内存，重启后不接续（已自动收尾为 STOPPED） |
+| P2 | 时效性优化 | 把"超时风险"评分纳入派单目标，而不只是事后统计 |
+| P2 | RBAC 细化 | 目前只有 ADMIN / VIEWER 两级，后续接 OIDC/LDAP 做资源级授权 |

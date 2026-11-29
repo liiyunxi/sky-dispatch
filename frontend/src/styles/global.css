@@ -731,3 +731,55 @@ body {
 .ant-modal-header {
   background: transparent;
 }
+
+/* =============================================================================
+   可访问性（键盘 / 屏幕阅读器友好）
+   - 只对 :focus-visible 生效：鼠标点击不会出现难看的描边，Tab 导航一定看得见焦点
+   - 深色底上默认的浏览器焦点环几乎不可见，这里统一换成品牌青色
+   ============================================================================= */
+:focus-visible {
+  outline: 2px solid #38e8ff;
+  outline-offset: 2px;
+}
+
+/* 表格行可点击时也要能用键盘到达（AuditView 给行加了 tabindex） */
+.ant-table-tbody > tr:focus-visible {
+  outline: 2px solid #38e8ff;
+  outline-offset: -2px;
+}
+
+/* 菜单项自身有选中态背景，焦点环向内收，避免被侧栏裁掉 */
+.ant-menu-item:focus-visible,
+.ant-menu-submenu-title:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 空状态文字在深色底上提亮一档，避免"看不清是不是没数据" */
+.ant-empty-description {
+  color: rgba(168, 205, 232, 0.78);
+}
+
+/* =============================================================================
+   窄屏适配：1300px 以下笔记本开始收紧留白，900px 以下进入紧凑模式
+   大屏（演示主场景）保持 16px 的呼吸感，不为了小屏牺牲大屏观感
+   ============================================================================= */
+@media (max-width: 1300px) {
+  .app-content {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 900px) {
+  .app-header {
+    padding: 8px 12px;
+  }
+
+  .app-content {
+    padding: 10px;
+  }
+
+  /* 窄屏下读数条允许换行，但不允许把内容挤出容器 */
+  .hud-chip.ant-tag {
+    max-width: 100%;
+  }
+}

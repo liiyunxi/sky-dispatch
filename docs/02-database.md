@@ -19,6 +19,14 @@
 | 10 | `simulation_run` | 仿真运行 | 把一次沙盘推演的所有数据串到同一个 runId 上 |
 | 11 | `event_log` | 事件时间线 | 回放与审计的唯一来源，`payload` 存上下文 JSON |
 | 12 | `dispatch_decision` | 调度决策明细 | 得分/排名/淘汰原因，回答"为什么选它" |
+| 13 | `charging_station` | 充电站台账 | 桩位数 + 经纬度；运行态（占用/排队）不落库 |
+| 14 | `number_sequence` | 业务单号序列 | 订单号/任务号用数据库序列发号，避免并发撞号 |
+| 15 | `vertiport_site` | 机巢站点配置 | 按 home 坐标聚合成站点，坪位数与周转时间可单站覆盖 |
+| 16 | `audit_log` | **操作审计** | 写接口留痕（操作者/角色/IP/动作/结果/耗时/脱敏参数），只追加不更新 |
+
+> 表 1~12 由 `V1__init_schema.sql` 建；13~16 分别来自 `V3`、`V5`、`V6`、`V7` 迁移。
+> `event_log` 与 `audit_log` 的分工：前者记"系统/仿真发生了什么"（用于回放），
+> 后者记"谁通过接口改了什么"（用于追责），查询维度与生命周期都不同。
 
 ### 实体关系
 
@@ -89,6 +97,16 @@ CREATE TRIGGER trg_drone_updated_at BEFORE UPDATE ON drone
 `dispatch_decision.order_id`、`conflict_event.drone_a_id` 等**故意不加外键**：
 它们是"历史事实"，即使订单被归档、无人机被删除，也要保留下来。
 外键在这里会变成"为了让审计记录活着而不敢删业务数据"的枷锁。
+
+`audit_log` 同理：只存 `target_type` + `target_id`（字符串），
+不引用订单/任务表，保证业务数据清理后审计记录仍完整。
+
+### 2.6 审计表只追加
+
+`audit_log` 只 INSERT，不 UPDATE/DELETE：
+审计的意义在于"发生过就不能被悄悄改掉"。
+索引只建三条：`(ts desc)` 供翻页、`(username, ts desc)` 供按人查、
+`(action, ts desc)` 供按动作查——写多读少的表不适宜堆索引。
 
 ## 3. 视图
 
