@@ -3,20 +3,18 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CaretRightOutlined, ReloadOutlined } from '@ant-design/icons-vue'
-import { createCargoBox, createDroneModel, disposeObject } from './droneGeometry'
+import { airframeOf, createCargoBox, createDroneModel, disposeObject } from './droneGeometry'
+import { cloneGltfInstance, droneAssetFor, loadGltfAsset } from '@/components/map/gltfAssets'
 
 /**
  * 无人机 3D 建模与装载过程动画。
  *
- * 用 Three.js 程序化搭建一架无人机（机身 / 机臂 / 电机座 / 旋翼 / 起落架 /
- * 云台相机 / 电池），完整演示「待命悬停 → 下降 → 抓取货物 → 载荷锁定 →
- * 载货起飞」五个阶段。支持鼠标拖拽旋转 / 滚轮缩放，可随时重放。
+ * 优先加载 `public/models/drone-*.glb`（由 `scripts/build-gltf-assets.mjs` 生成）展示
+ * 带细节的机体；glTF 加载失败时回退到 `droneGeometry.ts` 的程序化几何体，保证离线可用。
+ * 两种模型都按型号区分外形（轻量四旋翼 / 中型六旋翼 / 重载八旋翼）。
  *
- * **外形随型号变化**：轻量四旋翼 / 中型六旋翼 / 重载八旋翼的机臂数量、
- * 机身尺寸、起落架与货舱数都不同（见 `droneGeometry.ts`），
- * 所以弹窗里展示的就是这架机真实的样子，而不是三种型号共用一套模型。
- *
- * 不加载任何外部模型文件：全部几何体在代码里生成，保持离线可用。
+ * 完整演示「待命悬停 → 下降 → 抓取货物 → 载荷锁定 → 载货起飞」五个阶段。
+ * 支持鼠标拖拽旋转 / 滚轮缩放，可随时重放。
  */
 
 const props = withDefaults(
@@ -53,11 +51,19 @@ let resizeObserver: ResizeObserver | null = null
 
 /** 场景中的可动对象 */
 let droneGroup: THREE.Group | null = null
-let rotors: THREE.Group[] = []
+let rotors: THREE.Object3D[] = []
 let rotorDiscs: THREE.Mesh[] = []
 let cargo: THREE.Group | null = null
 /** 抓取阶段的钩绳（视觉辅助） */
 let hookLine: THREE.Line | null = null
+/**
+ * glTF 异步替换令牌。
+ *
+ * <p>加载是异步的：用户可能在模型到位前就关掉抽屉 / 换了下一种机型。
+ * 每次发起加载自增一次，回调里发现令牌变了就丢弃结果并释放，避免"过期的模型
+ * 盖在新场景上"以及关闭后仍占用显存。
+ */
+let droneLoadToken = 0
 
 /** 起飞 / 抓取的关键高度（场景单位 ≈ 米）。抓取高度与机腹偏移随型号缩放，见下方 airframeScale */
 const HOVER_Y = 2.3
@@ -93,6 +99,88 @@ function buildDroneGroup(): THREE.Group {
   // 重载机真实尺寸更大，缩到与其他机型相近的"取景尺寸"，但四种外形差异仍然清晰
   parts.group.scale.setScalar(airframeScale)
   return parts.group
+}
+
+/**
+ * 把程序化机身换成 glTF 机体。
+ *
+ * <p>程序化模型先立即上屏（打开抽屉不白屏），glTF 到位后原地替换；
+ * 加载失败就保持程序化模型 —— 这条降级路径保证资产缺失时功能完全不受影响。
+ */
+async function swapInGltfDrone(): Promise<void> {
+  const token = ++droneLoadToken
+  const template = await loadGltfAsset(droneAssetFor(props.modelCode))
+  if (!template) return
+  if (token !== droneLoadToken || !scene || !droneGroup) return
+
+  const spec = airframeOf(props.modelCode)
+  const model = cloneGltfInstance(template)
+  // 抓货动画会单独生成一件货物，模型自带的机腹货舱摘掉：
+  // 既避免"两件货"，也让它不参与下面的包围盒测量（否则会顶高整机对齐基准）
+  const cargoPod = model.getObjectByName('cargo_pod')
+  if (cargoPod) {
+    cargoPod.removeFromParent()
+    disposeObject(cargoPod)
+  }
+
+  // 资产的米制尺寸比程序化机身小一圈：按"机臂跨度"等比放大到同样的取景尺寸
+  const rawBox = new THREE.Box3().setFromObject(model)
+  const rawSize = rawBox.getSize(new THREE.Vector3())
+  const targetSpan = 2 * spec.podDistance + spec.bladeLength
+  model.scale.setScalar(targetSpan / Math.max(rawSize.x, rawSize.z, 0.001))
+
+  // 原点对齐：资产底部在 y=0，而程序化机身的原点在机身中心（起落架约 -0.27）——
+  // 不对齐的话抓货阶段会差出一截起落架高度，机腹对不上货箱
+  const scaledBox = new THREE.Box3().setFromObject(model)
+  model.position.set(
+    -(scaledBox.min.x + scaledBox.max.x) / 2,
+    -0.27 - scaledBox.min.y,
+    -(scaledBox.min.z + scaledBox.max.z) / 2,
+  )
+  model.traverse((object) => {
+    if (object instanceof THREE.Mesh) object.castShadow = true
+  })
+
+  // 旋翼按命名收集（rotor_1..N），并各挂一片旋转模糊盘
+  const nextRotors: THREE.Object3D[] = []
+  const nextDiscs: THREE.Mesh[] = []
+  for (let i = 1; i <= spec.arms; i += 1) {
+    const rotor = model.getObjectByName(`rotor_${i}`)
+    if (!rotor) continue
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.34, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    disc.rotation.x = -Math.PI / 2
+    disc.position.y = 0.006
+    rotor.add(disc)
+    nextRotors.push(rotor)
+    nextDiscs.push(disc)
+  }
+  // 一个旋翼都没对上（资产命名被改动）就放弃替换，避免出现"不转的旋翼"
+  if (nextRotors.length === 0) {
+    disposeObject(model)
+    return
+  }
+
+  const holder = new THREE.Group()
+  holder.name = 'gltf-drone'
+  holder.scale.setScalar(spec.sceneScale)
+  holder.add(model)
+  // 换掉旧机身：位置/朝向保留在 droneGroup 上，时间轴驱动不受影响
+  for (const child of [...droneGroup.children]) {
+    droneGroup.remove(child)
+    disposeObject(child)
+  }
+  droneGroup.add(holder)
+  rotors = nextRotors
+  rotorDiscs = nextDiscs
 }
 
 function buildScene(): void {
@@ -162,6 +250,8 @@ function buildScene(): void {
   droneGroup = buildDroneGroup()
   droneGroup.position.set(0, HOVER_Y, 0)
   scene.add(droneGroup)
+  // 程序化机身先上屏，glTF 资产异步替换（失败则一直用程序化模型）
+  void swapInGltfDrone()
 
   cargo = createCargoBox()
   cargo.position.set(0, CARGO_PAD_Y, 0)
@@ -332,6 +422,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
+  // 让还在路上的 glTF 加载结果作废，避免关闭抽屉后还往已释放的场景里塞模型
+  droneLoadToken += 1
   resizeObserver?.disconnect()
   controls?.dispose()
   if (scene) disposeObject(scene)

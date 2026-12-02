@@ -46,17 +46,20 @@ frontend/
     │   │   ├── ChinaBaseLayer.ts  # 中国地图：省级边界 + 海面 + 经纬网 + 城市名
     │   │   ├── SimTileLayer.ts    # 真实城市路网：环形放射 + 三级嵌套路网 + 水系（可作独立底图）
     │   │   ├── Scene3DView.vue    # 立体视图：Three.js 场景（空域体块/建筑挤出/三维无人机/航路）
+    │   │   ├── cityScape.ts       # 程序化城市：楼群/道路/行道树/车辆（实例化绘制）
+    │   │   ├── cityLandmarks.ts   # glTF 地标层：把建筑模型放进城市预留槽位
+    │   │   ├── gltfAssets.ts      # glTF 资产加载器：Promise 缓存 + 失败降级 + 实例深拷贝
     │   │   ├── PointPickerMap.vue # 单点拾取器（无人机起降点 / 订单取货点、送货点）
     │   │   ├── AirspacePickerMap.vue   # 空域地图拾取器（点击设圆心、加多边形顶点）
     │   │   ├── AirspaceOverviewMap.vue # 空域分布总览（表格行与地图图形双向联动）
     │   │   └── droneIcon.ts       # 四旋翼 SVG 图标 + 姿态（俯仰/横滚）+ 转速/阴影
     │   ├── drone/            # 无人机三维相关
-    │   │   ├── droneGeometry.ts   # 四旋翼/货箱的简化几何体（立体视图用，二十多架同屏）
+    │   │   ├── droneGeometry.ts   # 程序化无人机/货箱几何体（立体视图同屏多架 + glTF 加载失败兜底）
     │   │   ├── droneSpec.ts       # 三种机型的工程级尺寸/涂装/台账参数
     │   │   ├── droneParts.ts      # 26 类部件的目录：所属系统、数量、规格、作用、失效后果
     │   │   ├── droneAssembly.ts   # 零件级装配体：约 200 个网格，可拆解/透视/逐件高亮
     │   │   ├── DroneAnatomy.vue   # 整机结构图谱：三维视口 + 部件清单 + 引线标注
-    │   │   └── DroneModel3D.vue   # 装载过程动画：待命→下降→抓取→锁定→起飞
+    │   │   └── DroneModel3D.vue   # 装载过程动画：待命→下降→抓取→锁定→起飞（glTF 机体）
     │   ├── FleetTable.vue    # 机队实时状态表（a-table + a-progress）
     │   ├── ConflictList.vue  # 冲突告警列表（a-list，可人工解除）
     │   ├── EventTimeline.vue # 事件流（a-timeline）
@@ -332,6 +335,46 @@ HUD 上会给出黄色提示与上面这条命令。
   （`props.active`），焦点在 input/textarea/select/contenteditable 上时**不抢键**；窗口失焦清空按住的键。
 - **HUD 的视野中心读数取"相机当前对准的地面点"**，而不是换原点的位置：换原点要等漂移超过 0.35 个跨度，
   读数若绑在原点上的话，按住 WASD 的头一秒读数纹丝不动，用户会以为键盘没生效。
+
+#### glTF 模型资产：程序化城市 + 少量精细地标
+
+立体视图的楼群分两层，职责不同：
+
+| 层 | 实现 | 数量级 | 回答的问题 |
+| --- | --- | --- | --- |
+| 程序化城市 | `map/cityScape.ts`（InstancedMesh） | 上千栋 | 整片城区有没有"城市感"：路网、行道树、退台、坡顶、屋顶设备、车辆 |
+| glTF 地标 | `map/cityLandmarks.ts` + `public/models/*.glb` | ≤ 10 栋 | 近处能不能看清曲面塔身、幕墙框料、坡屋顶这些细节 |
+
+程序化层仍承担绝大多数楼体：把上千栋楼都换成 glTF，draw call 与显存都会失控。
+地标层只放进 `cityScape` 预留的、不会与程序化楼重叠的槽位（`landmarkSlots`），
+城市重建时整体替换；异步结果回来时若城市签名已变，直接丢弃并释放。
+
+**资产从哪来**：`frontend/scripts/build-gltf-assets.mjs` 在构建期用 `GLTFExporter`
+生成 6 种建筑 + 3 种无人机的 `.glb`（`public/models/`），随仓库提交。不下载第三方模型包的原因：
+
+1. **许可干净**：资产由本项目代码生成，不引入署名/分发限制；
+2. **可复现**：同一脚本在任何机器生成一致的文件，便于 review 与回归；
+3. **体积小、离线可用**：低模、无贴图、共享材质，单个 18–87KB；运行时不访问任何 CDN。
+
+**运行时约定**（替换外部 CC0 模型时必须遵守，否则加载成功也会摆错）：
+
+| 约定 | 说明 |
+| --- | --- |
+| 单位 | 米 |
+| 建筑原点 | 底部 `y = 0`、水平居中；进场景按 `footprint / 名义宽度` 缩放，竖直方向乘场景放大倍数 |
+| 无人机原点 | 底部 `y = 0`、机头朝 `+Z` |
+| 旋翼命名 | `rotor_1..rotor_N`（绕本地 Y 轴自转），运行时按名字收集做旋翼动画 |
+| 货舱命名 | `cargo_pod`，机队页抓货动画会隐藏它（货物由动画单独生成） |
+
+**加载与降级**：`map/gltfAssets.ts` 用 `GLTFLoader` 从本站静态目录加载，按 key 缓存
+**Promise**（同一模型只下载一次）；失败时 `console.warn` 并返回 `null`，调用方继续用
+程序化模型，界面无感知。每个实例都用 `cloneGltfInstance()` 深拷贝几何与材质 ——
+场景重建/组件卸载会 dispose 实例，共用模板资源的话下一次加载拿到的就是已释放对象。
+
+`DroneModel3D.vue` 的接入方式是"先上屏、再替换"：程序化机体立即渲染（打开抽屉不白屏），
+glTF 到位后原地换掉机身；模型按"机臂跨度"等比放大到与程序化机身相同的取景尺寸，
+原点对齐到机身中心（起落架约 `-0.27`），否则抓货阶段机腹对不上货箱。
+异步替换带令牌：关闭抽屉或换机型后到达的结果直接丢弃并释放。
 
 ### 5.2 表单里的坐标一律在地图上点选（`map/PointPickerMap.vue`）
 

@@ -52,13 +52,16 @@ npm run check:bundle
 
 | 文件 | 原始 | gzip |
 | --- | ---: | ---: |
-| `antd-*.js` | 1507.6 KB | 463.4 KB |
-| `droneGeometry-*.js` | 583.5 KB | 148.6 KB |
+| `antd-*.js` | 1515.3 KB | 465.1 KB |
+| `gltfAssets-*.js`（Three.js + GLTFLoader，DroneMap/DronesView 共享） | 673.8 KB | 173.0 KB |
 | `echarts-*.js` | 522.3 KB | 178.7 KB |
 | `leaflet-*.js` | 146.1 KB | 42.3 KB |
-| `DronesView-*.js` | 94.6 KB | 37.0 KB |
+| `DronesView-*.js` | 95.6 KB | 37.4 KB |
 
-合计 **3,377 KB / gzip 1,041 KB**（31 个文件）。
+合计 **3,525 KB / gzip 1,082 KB**（33 个文件）。
+
+> `public/models/*.glb` 为 9 个 glTF 资产，合计约 540 KB，按需加载（不进 JS 包）：
+> 建筑地标只在立体视图首次出现时请求，无人机模型只在打开 3D 抽屉时请求。
 
 预算阈值：单文件 1700 KB、单文件 gzip 550 KB、总量 5000 KB。
 
@@ -67,6 +70,6 @@ npm run check:bundle
 | 观察 | 说明 | 方向 |
 | --- | --- | --- |
 | `antd` 单块约 1.5 MB | 全量引入 Ant Design Vue；当前走的是 Vite 自动分包 | 按需引入或 `unplugin-vue-components` 自动导入 |
-| `droneGeometry` 约 580 KB | Three.js 与程序化几何体 | 立体视图路由级懒加载已生效；可进一步把 Three 单独预加载策略化 |
+| `gltfAssets` 约 674 KB | Three.js 核心 + GLTFLoader；由 DroneMap 与 DronesView 共享分包，避免两边各打一份 | 立体视图路由级懒加载已生效；可进一步把 Three 单独预加载策略化 |
 | 任务列表 p95 高于订单列表 | 任务表字段多、含进度与能耗 | 加索引或做列表专用投影 |
 | 压测为同机 | 网络与 TLS 成本未计入 | 上线前在真实网关后复测一次 |

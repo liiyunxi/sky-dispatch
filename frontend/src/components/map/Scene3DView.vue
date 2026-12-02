@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { AirspaceZone, ChargingStation, DroneStatus, OrderPin, TaskStatus, ZoneType } from '@/api'
 import { createDroneModel, disposeObject } from '@/components/drone/droneGeometry'
 import { buildCityScape, disposeCityScape } from '@/components/map/cityScape'
+import { buildLandmarkLayer, type LandmarkSlot } from '@/components/map/cityLandmarks'
 import { DRONE_STATUS_HEX } from '@/utils/format'
 
 /**
@@ -191,6 +192,8 @@ let stationGroup: THREE.Group | null = null
 let altitudeGroup: THREE.Group | null = null
 /** 程序化城市（楼群/道路/树），随视野原点重建 */
 let cityGroup: THREE.Group | null = null
+/** glTF 地标层（异步加载；城市重建时整体替换） */
+let landmarkGroup: THREE.Group | null = null
 /** 是否显示高度层参考面 */
 const showAltitudeLayers = ref(true)
 
@@ -477,6 +480,11 @@ function syncCity(): void {
     disposeCityScape(cityGroup)
     cityGroup = null
   }
+  if (landmarkGroup) {
+    world.remove(landmarkGroup)
+    disposeObject(landmarkGroup)
+    landmarkGroup = null
+  }
   const clearings = [
     ...(props.stations ?? [])
       .filter((station) => Number.isFinite(station.lat) && Number.isFinite(station.lon))
@@ -497,6 +505,20 @@ function syncCity(): void {
   })
   world.add(cityGroup)
   citySignature = signature
+
+  // glTF 地标：城市生成是同步的，模型加载是异步的；签名变化（用户平移/换视野）时
+  // 丢弃过期结果，避免"上一片城市的楼"落到新城市里
+  const slots = (cityGroup.userData.landmarkSlots ?? []) as LandmarkSlot[]
+  const pendingSignature = signature
+  void buildLandmarkLayer(slots, VERTICAL_EXAGGERATION).then((layer) => {
+    if (!layer) return
+    if (!worldGroup || pendingSignature !== citySignature) {
+      disposeObject(layer)
+      return
+    }
+    landmarkGroup = layer
+    worldGroup.add(layer)
+  })
 }
 
 function rebuildStatic(): void {
@@ -1231,6 +1253,8 @@ onBeforeUnmount(() => {
     disposeCityScape(cityGroup)
     cityGroup = null
   }
+  // 地标实例是深拷贝资源，随下面的 scene dispose 一起释放，这里只清引用
+  landmarkGroup = null
   if (scene) disposeObject(scene)
   renderer?.dispose()
   renderer?.domElement.remove()

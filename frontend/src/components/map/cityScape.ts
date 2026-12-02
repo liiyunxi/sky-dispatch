@@ -289,6 +289,12 @@ export function buildCityScape(options: CityScapeOptions): THREE.Group {
   const trees: TreeSpec[] = []
   const parks: ParkSpec[] = []
   const lamps: Array<{ x: number; z: number }> = []
+  /**
+   * 地标槽位：整块留给 glTF 地标建筑，不再生成程序化楼。
+   * 由 Scene3DView 读取 `group.userData.landmarkSlots` 后异步放置模型，
+   * 这样城市生成仍是同步的，glTF 加载失败也不影响城市本身。
+   */
+  const landmarkSlots: Array<{ x: number; z: number; rotation: number; footprint: number }> = []
 
   const isBlocked = (lat: number, lon: number): boolean =>
     blockedZones.some((zone) => contains(zone, lat, lon, 40))
@@ -319,6 +325,18 @@ export function buildCityScape(options: CityScapeOptions): THREE.Group {
       }
       const distanceRatio = Math.min(1, Math.hypot(centerX, centerZ) / (half * 0.92))
       const cityBoost = 1 - distanceRatio * 0.8
+
+      // 地标槽位：优先于公园与楼群，整块留给 glTF 地标（模型异步加载，失败则这块留白）
+      if (landmarkSlots.length < 10 && distanceRatio < 0.62 && rng() < 0.022
+          && !inClearing(lat, lon)) {
+        landmarkSlots.push({
+          x: centerX,
+          z: centerZ,
+          rotation: rng() * Math.PI * 2,
+          footprint: Math.min(blockInner * 0.78, 110),
+        })
+        continue
+      }
 
       // 公园：少量街区留绿，加上行道树
       const parkChance = distanceRatio > 0.35 ? 0.025 : 0.01
@@ -563,6 +581,8 @@ export function buildCityScape(options: CityScapeOptions): THREE.Group {
   }
 
   const group = new THREE.Group()
+  // 把地标槽位交给上层：Scene3DView 会在城市生成后异步放置 glTF 地标模型
+  group.userData.landmarkSlots = landmarkSlots
 
   // ---- 道路：先铺，压在地面上 ----
   const roadMaterial = new THREE.MeshStandardMaterial({ color: 0x0b1622, roughness: 0.96 })
