@@ -43,6 +43,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '机队管理' },
   },
   {
+    path: '/workshop',
+    name: 'workshop',
+    component: () => import('@/views/DroneWorkshopView.vue'),
+    meta: { title: '无人机制造' },
+  },
+  {
     path: '/airspace',
     name: 'airspace',
     component: () => import('@/views/AirspaceView.vue'),

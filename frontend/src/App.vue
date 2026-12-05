@@ -22,6 +22,7 @@ import {
   ProfileOutlined,
   ReloadOutlined,
   StepForwardOutlined,
+  ToolOutlined,
 } from '@ant-design/icons-vue'
 import { useTelemetry } from '@/store/telemetry'
 import { useAuth } from '@/store/auth'
@@ -183,6 +184,7 @@ const menus = [
   { key: '/orders', title: '订单管理', icon: ProfileOutlined },
   { key: '/tasks', title: '任务管理', icon: CarryOutOutlined },
   { key: '/drones', title: '机队管理', icon: AppstoreOutlined },
+  { key: '/workshop', title: '无人机制造', icon: ToolOutlined },
   { key: '/airspace', title: '空域管理', icon: GlobalOutlined },
   { key: '/infrastructure', title: '基础设施', icon: ClusterOutlined },
   { key: '/ops', title: '运营中心', icon: FundOutlined },
