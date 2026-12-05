@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 生成项目自用的 glTF（.glb）资产：6 种建筑 + 3 种无人机。
+ * 生成项目自用的 glTF（.glb）资产：9 种建筑 + 3 种无人机。
  *
  * 为什么自己生成而不是下载第三方模型包：
  *   - 许可干净：资产由本项目代码生成，不引入额外署名/分发限制；
@@ -50,6 +50,15 @@ const MAT = {
   frame: new THREE.MeshStandardMaterial({ color: 0xa8b9c9, metalness: 0.8, roughness: 0.35 }),
   concrete: new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.85, metalness: 0.06 }),
   wallWarm: new THREE.MeshStandardMaterial({ color: 0xc4ad94, roughness: 0.9, metalness: 0.03 }),
+  // 医院：浅色外墙 + 红色标识；学校：砖红外墙；仓库：压型钢板 + 蓝灰屋面
+  wallLight: new THREE.MeshStandardMaterial({ color: 0xdde6ee, roughness: 0.8, metalness: 0.05 }),
+  wallSteel: new THREE.MeshStandardMaterial({ color: 0xb7c3cd, roughness: 0.55, metalness: 0.35 }),
+  brick: new THREE.MeshStandardMaterial({ color: 0xa65a45, roughness: 0.85, metalness: 0.04 }),
+  roofBlue: new THREE.MeshStandardMaterial({ color: 0x3c6a8c, roughness: 0.7, metalness: 0.2 }),
+  white: new THREE.MeshStandardMaterial({ color: 0xf5f7fa, roughness: 0.65 }),
+  signRed: new THREE.MeshStandardMaterial({
+    color: 0xb3261e, roughness: 0.45, emissive: 0xff3b30, emissiveIntensity: 0.75,
+  }),
   roofRed: new THREE.MeshStandardMaterial({ color: 0x8d4a38, roughness: 0.88 }),
   roofGrey: new THREE.MeshStandardMaterial({ color: 0x6d7b8a, roughness: 0.8, metalness: 0.15 }),
   metal: new THREE.MeshStandardMaterial({ color: 0xb9c7d5, metalness: 0.85, roughness: 0.3 }),
@@ -265,6 +274,169 @@ function buildLandmark() {
   return group
 }
 
+/**
+ * 医院：双翼主楼 + 红色十字 + 屋顶停机坪。
+ *
+ * <p>识别特征刻意做成"远远一眼就能认出来"：浅色外墙 + 正面红十字 +
+ * 屋顶停机坪上的 H 标识。这三样东西在俯视（立体视图的默认机位）下也都在。
+ */
+function buildHospital() {
+  const group = new THREE.Group()
+  const W = 24
+  const D = 16
+  const H = 24
+
+  addBox(group, W + 2, 1.2, D + 2, MAT.concrete, 0, 0, 0)          // 基座
+  addBox(group, W, H, D, MAT.wallLight, 0, 1.2, 0)                  // 主楼
+  addWindowBands(group, W, D, 4.8, 6, 3.1, MAT.windowCool)
+
+  // 两翼：住院部左右展开，窗带手动排（addWindowBands 只按原点居中）
+  const wingX = W / 2 + 4
+  ;[-1, 1].forEach((side) => {
+    const cx = side * wingX
+    addBox(group, 8, 18, 12, MAT.wallLight, cx, 1.2, 0)
+    for (let floor = 0; floor < 5; floor++) {
+      const y = 4 + floor * 3.2
+      addBox(group, 5.6, 1.5, 0.16, MAT.windowCool, cx, y, 6.05)
+      addBox(group, 5.6, 1.5, 0.16, MAT.windowCool, cx, y, -6.05)
+    }
+  })
+
+  // 门厅 + 雨棚
+  addBox(group, 8, 4.6, 0.6, MAT.glass, 0, 1.2, D / 2 + 0.2)
+  addBox(group, 11, 0.35, 3.6, MAT.frame, 0, 6.4, D / 2 + 1.5)
+
+  // 正面红十字（竖 + 横）
+  addBox(group, 2.6, 7.2, 0.4, MAT.signRed, 0, 12, D / 2 + 0.25)
+  addBox(group, 7.2, 2.6, 0.4, MAT.signRed, 0, 14.3, D / 2 + 0.25)
+
+  // 屋顶停机坪 + H 标识
+  const padY = 1.2 + H
+  addCylinder(group, 7, 7, 0.6, 24, MAT.roofGrey, 0, padY, 0)
+  addBox(group, 0.9, 4, 0.4, MAT.white, -1.3, padY + 0.6, 0)
+  addBox(group, 0.9, 4, 0.4, MAT.white, 1.3, padY + 0.6, 0)
+  addBox(group, 3.5, 0.9, 0.4, MAT.white, 0, padY + 2.1, 0)
+  // 屋顶设备放在停机坪两侧
+  addBox(group, 4, 1.8, 3, MAT.metal, -9, padY + 0.2, -4)
+  addBox(group, 3, 1.4, 2.6, MAT.metal, 9, padY + 0.2, -4)
+
+  return group
+}
+
+/**
+ * 仓库：大跨度厂房 + 双坡屋顶 + 装卸月台 + 货堆。
+ *
+ * <p>低矮、长条、锯齿感的分缝与卷帘门，与周边高层形成强烈的高度对比 ——
+ * 这正是"配送中心"在城市天际线里的样子。
+ */
+function buildWarehouse() {
+  const group = new THREE.Group()
+  const W = 38
+  const D = 22
+  const H = 10
+
+  addBox(group, W + 1, 0.8, D + 1, MAT.concrete, 0, 0, 0)          // 地坪
+  addBox(group, W, H, D, MAT.wallSteel, 0, 0.8, 0)                  // 主体
+
+  // 压型钢板竖向分缝（正面）
+  for (let i = -8; i <= 8; i++) {
+    addBox(group, 0.22, H, 0.12, MAT.frame, i * 2.2, 0.8, D / 2 + 0.05)
+  }
+
+  // 双坡屋顶：两块斜板拼成屋脊
+  const rise = 3.2
+  const slope = Math.atan2(rise, W / 2)
+  const slabLen = Math.hypot(W / 2, rise) + 0.6
+  ;[-1, 1].forEach((side) => {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(slabLen, 0.35, D + 1.4), MAT.roofBlue)
+    slab.position.set(side * (W / 4), 0.8 + H + rise / 2, 0)
+    slab.rotation.z = -side * slope
+    group.add(slab)
+  })
+  // 屋脊采光带
+  addBox(group, W * 0.7, 0.25, 2, MAT.windowCool, 0, 0.8 + H + rise, 0)
+
+  // 装卸月台 + 雨棚
+  addBox(group, W * 0.92, 1.2, 4, MAT.concrete, 0, 0, D / 2 + 2.2)
+  addBox(group, W * 0.92, 0.3, 5, MAT.frame, 0, 8, D / 2 + 2.6)
+  // 卷帘门
+  ;[-12, -4, 4, 12].forEach((x) => {
+    addBox(group, 5, 6, 0.2, MAT.dark, x, 0.8, D / 2 + 0.08)
+  })
+
+  // 侧面货堆：装卸中的托盘
+  ;[-1, 1].forEach((side) => {
+    addBox(group, 3.2, 2.4, 3.2, MAT.cargo, side * (W / 2 - 3), 0, D / 2 + 5.5)
+    addBox(group, 2.6, 1.8, 2.6, MAT.cargo, side * (W / 2 - 3), 2.4, D / 2 + 5.5)
+    addBox(group, 2.2, 1.4, 2.2, MAT.cargo, side * (W / 2 - 5.6), 0, D / 2 + 5.2)
+  })
+
+  // 仓库招牌
+  addBox(group, 8, 2, 0.4, MAT.sign, -W / 2 + 7, 0.8 + H - 2.6, D / 2 + 0.2)
+
+  return group
+}
+
+/**
+ * 学校：主教学楼 + 钟楼 + 两翼（体育馆/食堂）。
+ *
+ * <p>用砖红外墙与暖色窗光，与医院（冷白）、仓库（钢灰）区分；
+ * 钟楼做得足够高，俯视时也能从楼群里认出来。
+ */
+function buildSchool() {
+  const group = new THREE.Group()
+  const W = 26
+  const D = 12
+  const H = 14
+
+  addBox(group, W, H, D, MAT.brick, 0, 0, 0)                        // 主教学楼
+  addBox(group, W + 0.6, 0.4, D + 0.6, MAT.roofGrey, 0, H, 0)       // 屋顶压顶
+
+  // 主楼窗：四层，前后两面
+  for (let floor = 0; floor < 4; floor++) {
+    const y = 1.6 + floor * 3.2
+    for (let col = -5; col <= 5; col++) {
+      addBox(group, 2, 1.6, 0.16, MAT.windowWarm, col * 2.2, y, D / 2 + 0.03)
+      addBox(group, 2, 1.6, 0.16, MAT.windowWarm, col * 2.2, y, -D / 2 - 0.03)
+    }
+  }
+
+  // 两翼：左体育馆（进深更大）、右食堂
+  const wingX = W / 2 + 6
+  addBox(group, 12, 9, 16, MAT.wallWarm, -wingX, 0, 0)
+  addBox(group, 12, 9, 12, MAT.wallWarm, wingX, 0, 0)
+  addBox(group, 12.8, 0.4, 16.8, MAT.roofBlue, -wingX, 9, 0)
+  addBox(group, 12.8, 0.4, 12.8, MAT.roofBlue, wingX, 9, 0)
+  // 翼楼窗带（朝向正面）
+  ;[-1, 1].forEach((side) => {
+    const cx = side * wingX
+    const halfD = side < 0 ? 8 : 6
+    for (let floor = 0; floor < 2; floor++) {
+      addBox(group, 8, 1.6, 0.16, MAT.windowCool, cx, 2.4 + floor * 3.4, halfD + 0.05)
+    }
+  })
+
+  // 钟楼：前脸与主楼齐平，从屋顶继续向上长
+  const towerZ = D / 2 - 3
+  addBox(group, 6, 21, 6, MAT.brick, 0, 0, towerZ)
+  // 四坡尖顶：底面外接圆半径 = 半宽 × √2，旋转 45° 后与塔身对齐
+  const spire = addCone(group, 6 * 0.55 * Math.SQRT2, 5, 4, MAT.roofRed, 0, 21, towerZ)
+  spire.rotation.y = Math.PI / 4
+  // 钟面：扁平圆柱 + 两根指针
+  const clock = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 0.3, 20), MAT.white)
+  clock.rotation.x = Math.PI / 2
+  clock.position.set(0, 17.4, towerZ + 3.1)
+  group.add(clock)
+  addBox(group, 0.22, 1.4, 0.12, MAT.dark, 0, 17.4, towerZ + 3.3)
+  addBox(group, 1.1, 0.2, 0.12, MAT.dark, 0.45, 17.4, towerZ + 3.3)
+
+  // 门厅 + 台阶
+  addBox(group, 8, 4, 0.5, MAT.glass, 0, 0, D / 2 + 0.1)
+  addBox(group, 9.6, 0.4, 2.4, MAT.frame, 0, 4.2, D / 2 + 1.1)
+
+  return group
+}
+
 // ---------------------------------------------------------------------------
 // 无人机模型：旋翼节点命名 rotor_1..N（绕本地 Y 轴自转）
 // ---------------------------------------------------------------------------
@@ -356,6 +528,9 @@ const MODELS = [
   ['building-residential', buildResidential],
   ['building-mall', buildMall],
   ['building-landmark', buildLandmark],
+  ['building-hospital', buildHospital],
+  ['building-warehouse', buildWarehouse],
+  ['building-school', buildSchool],
   ['drone-quad', () => buildDrone(4, 0.5)],
   ['drone-hex', () => buildDrone(6, 0.62)],
   ['drone-octo', () => buildDrone(8, 0.78)],

@@ -3,9 +3,15 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { AirspaceZone, ChargingStation, DroneStatus, OrderPin, TaskStatus, ZoneType } from '@/api'
-import { createDroneModel, disposeObject } from '@/components/drone/droneGeometry'
+import { AIRFRAMES, airframeOf, createDroneModel, disposeObject } from '@/components/drone/droneGeometry'
 import { buildCityScape, disposeCityScape } from '@/components/map/cityScape'
 import { buildLandmarkLayer, type LandmarkSlot } from '@/components/map/cityLandmarks'
+import {
+  cloneGltfInstance,
+  droneAssetFor,
+  loadGltfAsset,
+  type DroneAssetKey,
+} from '@/components/map/gltfAssets'
 import { DRONE_STATUS_HEX } from '@/utils/format'
 
 /**
@@ -40,13 +46,20 @@ const VERTICAL_EXAGGERATION = 3
 const ALTITUDE_LAYERS_M = [62, 80, 98, 116]
 const ALTITUDE_LAYER_COLORS = [0x38e8ff, 0x52c41a, 0xfaad14, 0xff7a45]
 /**
- * 无人机示意翼展（米）。
+ * 无人机示意翼展（米），取机队里最大的重载机。
  *
  * 真机 1m 翼展在"一座城市"的视野下不足一个像素，所以给一个示意尺寸。
  * 取值是按"城市级视野下的可读性"倒推的：视野 10km 时约 7 像素，配上下方的
  * 状态光环，既看得见又不至于糊住航线。
  */
 const DRONE_SIZE_M = 55
+/**
+ * 场景里机身的放大系数：把按真实米制建模的无人机（重载机翼展约 4.4m）
+ * 放大到示意翼展 {@link DRONE_SIZE_M}。三种机型共用这个系数，
+ * 所以轻量机自然比重载机小一圈，而不是"三种机型看起来一样大"。
+ */
+const DRONE_MODEL_SCALE =
+  DRONE_SIZE_M / (2 * AIRFRAMES['SKY-H2'].podDistance + AIRFRAMES['SKY-H2'].bladeLength)
 /** 计划航路绘制高度（米）。航路点只带经纬度不带高度，用典型巡航高度示意 */
 const ROUTE_ALT_M = 95
 /** 每度纬度对应的米数 */
@@ -201,7 +214,7 @@ interface DroneVisual {
   root: THREE.Group
   /** 机身（不含地面光环/投影线）：俯仰与横滚只作用在这里 */
   body: THREE.Group
-  rotors: THREE.Group[]
+  rotors: THREE.Object3D[]
   rotorDiscs: THREE.Mesh[]
   /** 地面状态光环：既是"投影点"也是状态色标识 */
   halo: THREE.Mesh
@@ -211,6 +224,15 @@ interface DroneVisual {
   beacon: THREE.Mesh
 }
 const droneVisuals = new Map<number, DroneVisual>()
+/**
+ * glTF 无人机模板（异步加载）。
+ *
+ * <p>三份模板都很小（60–90KB），一次预载：等第一帧位姿再加载的话，
+ * 前几秒全是程序化模型，用户会以为"换了也看不出来"。
+ * 加载失败就保持空表，全部走程序化模型。
+ */
+const droneTemplates = new Map<DroneAssetKey, THREE.Group>()
+let droneTemplatesRequested = false
 /** 最新一帧数据（渲染循环每次读取） */
 let latestPoses: PoseFrame[] = []
 /** 旋翼累计转角 */
@@ -722,11 +744,100 @@ function rebuildStatic(): void {
 // 无人机
 // ---------------------------------------------------------------------------
 
-function createDroneVisual(modelCode?: string): DroneVisual {
-  // 每架飞机独立造几何体：这样能直接拿到它的旋翼句柄（clone 出来的树里没有）。
-  // 机型不同 → 机臂数量/机身尺寸不同，所以必须按 modelCode 造，不能共用一套。
+/** 机身组装结果：glTF 与程序化模型都归一到同一套句柄 */
+interface DroneBodyParts {
+  body: THREE.Group
+  rotors: THREE.Object3D[]
+  rotorDiscs: THREE.Mesh[]
+}
+
+/**
+ * 程序化机身（glTF 缺失时的兜底）。
+ *
+ * <p>几何体按真实米制建模（轻量机翼展约 2.9m），这里整体放大到场景示意尺寸；
+ * 三种机型共用同一个系数，重载机自然更大。
+ */
+function buildProceduralBody(modelCode?: string): DroneBodyParts {
   const parts = createDroneModel(modelCode)
-  const bodyScale = parts.spec.sceneScale
+  parts.group.scale.setScalar(DRONE_MODEL_SCALE)
+  return { body: parts.group, rotors: parts.rotors, rotorDiscs: parts.rotorDiscs }
+}
+
+/**
+ * glTF 机身：克隆模板 → 按翼展缩放 → 原点移到机身中心 → 按命名收集旋翼。
+ *
+ * <p>原点必须落在机身中心：俯仰/横滚如果绕脚底转，机身会像钟摆一样甩出去。
+ * 旋翼命名（rotor_1..N）对不上时返回 null，调用方退回程序化模型。
+ */
+function buildGltfBody(template: THREE.Group, modelCode?: string): DroneBodyParts | null {
+  const spec = airframeOf(modelCode)
+  const model = cloneGltfInstance(template)
+
+  const rawBox = new THREE.Box3().setFromObject(model)
+  const rawSize = rawBox.getSize(new THREE.Vector3())
+  const targetSpan = (2 * spec.podDistance + spec.bladeLength) * DRONE_MODEL_SCALE
+  model.scale.setScalar(targetSpan / Math.max(rawSize.x, rawSize.z, 0.001))
+
+  const box = new THREE.Box3().setFromObject(model)
+  const center = box.getCenter(new THREE.Vector3())
+  model.position.set(-center.x, -center.y, -center.z)
+
+  const rotors: THREE.Object3D[] = []
+  const rotorDiscs: THREE.Mesh[] = []
+  for (let i = 1; i <= spec.arms; i += 1) {
+    const rotor = model.getObjectByName(`rotor_${i}`)
+    if (!rotor) continue
+    // 旋转模糊盘挂到旋翼节点下，半径与资产里的桨叶长度匹配（0.62m 的一半略多）
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.34, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    disc.rotation.x = -Math.PI / 2
+    disc.position.y = 0.006
+    rotor.add(disc)
+    rotors.push(rotor)
+    rotorDiscs.push(disc)
+  }
+  if (rotors.length === 0) {
+    disposeObject(model)
+    return null
+  }
+  return { body: model, rotors, rotorDiscs }
+}
+
+/**
+ * 预载三份无人机模板；就绪后把已经画出来的飞机重建一遍。
+ *
+ * <p>重建而不是逐架替换机身：机身、旋翼句柄、模糊盘是一整套，逐架拼装
+ * 容易留下"旧旋翼还在转"的悬挂对象；整层重建的代价只有几十毫秒。
+ */
+async function preloadDroneTemplates(): Promise<void> {
+  if (droneTemplatesRequested) return
+  droneTemplatesRequested = true
+  const keys: DroneAssetKey[] = ['drone-quad', 'drone-hex', 'drone-octo']
+  const loaded = await Promise.all(keys.map((key) => loadGltfAsset(key)))
+  let gained = false
+  keys.forEach((key, index) => {
+    const template = loaded[index]
+    if (!template) return
+    droneTemplates.set(key, template)
+    gained = true
+  })
+  if (!gained || !scene) return
+  droneVisuals.forEach((visual, droneId) => disposeDroneVisual(droneId, visual))
+  if (latestPoses.length > 0) updateFrames(latestPoses)
+}
+
+function createDroneVisual(modelCode?: string): DroneVisual {
+  // 优先 glTF 机身；模板未就绪/加载失败/旋翼命名对不上时用程序化模型兜底。
+  const template = droneTemplates.get(droneAssetFor(modelCode))
+  const parts = (template ? buildGltfBody(template, modelCode) : null) ?? buildProceduralBody(modelCode)
 
   const halo = new THREE.Mesh(
     new THREE.RingGeometry(DRONE_SIZE_M * 0.7, DRONE_SIZE_M * 1.05, 32),
@@ -746,21 +857,19 @@ function createDroneVisual(modelCode?: string): DroneVisual {
   )
 
   const root = new THREE.Group()
-  // 机身按型号缩放：重载机真实尺寸更大，缩一点才不至于把画面撑爆
-  parts.group.scale.setScalar(bodyScale)
-  root.add(parts.group)
+  root.add(parts.body)
 
   // 防撞灯：小小的红色尾灯，闪烁比静止更像"在飞"
   const beacon = new THREE.Mesh(
     new THREE.SphereGeometry(DRONE_SIZE_M * 0.075, 8, 6),
     new THREE.MeshBasicMaterial({ color: 0xff3b30 }),
   )
-  beacon.position.set(0, DRONE_SIZE_M * 0.1, -DRONE_SIZE_M * 0.16)
+  beacon.position.set(0, DRONE_SIZE_M * 0.13, -DRONE_SIZE_M * 0.12)
   root.add(beacon)
 
   return {
     root,
-    body: parts.group,
+    body: parts.body,
     rotors: parts.rotors,
     rotorDiscs: parts.rotorDiscs,
     halo,
@@ -952,7 +1061,14 @@ function zoomSpan(factor: number): void {
 function focusDrones(): void {
   if (!camera || !controls || droneVisuals.size === 0) return
   const box = new THREE.Box3()
-  droneVisuals.forEach((visual) => box.expandByPoint(visual.root.position))
+  // 只收拢当前场景内的飞机：机队按城市分散驻点，其它城市的飞机在场景坐标里可能在
+  // 几百公里外；一旦把它们算进包围盒，相机会被推到几十公里外，画面只剩一片雾
+  const inSceneRadius = spanM * 0.75
+  droneVisuals.forEach((visual) => {
+    const position = visual.root.position
+    if (Math.hypot(position.x, position.z) > inSceneRadius) return
+    box.expandByPoint(position)
+  })
   if (box.isEmpty()) return
 
   const center = box.getCenter(new THREE.Vector3())
@@ -1235,6 +1351,8 @@ onMounted(() => {
   resizeObserver.observe(hostEl.value)
   ready.value = true
   tick(performance.now())
+  // 组件可能以激活状态挂载（例如直接落在立体视图）：此时监听器不会触发，补一次预载
+  if (props.active) void preloadDroneTemplates()
 })
 
 onBeforeUnmount(() => {
@@ -1273,6 +1391,8 @@ watch(() => props.active, (active) => {
   // 从隐藏切回来时容器尺寸变化不一定会触发 ResizeObserver，等 DOM 显示完再量一次
   lastTs = performance.now()
   void nextTick(() => resize())
+  // glTF 无人机模板推迟到真正进入立体视图时再下载：切都不切的人不必付这 200KB
+  void preloadDroneTemplates()
 })
 
 // 高度层参考面开关：重建静态内容（面很少，重建比逐个显隐更简单可靠）

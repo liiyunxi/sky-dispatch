@@ -22,6 +22,9 @@ export const BUILDING_KEYS = [
   'building-residential',
   'building-mall',
   'building-landmark',
+  'building-hospital',
+  'building-warehouse',
+  'building-school',
 ] as const
 
 export type BuildingAssetKey = (typeof BUILDING_KEYS)[number]
@@ -36,6 +39,9 @@ export const BUILDING_NOMINAL_WIDTH: Record<BuildingAssetKey, number> = {
   'building-residential': 10,
   'building-mall': 26,
   'building-landmark': 22,
+  'building-hospital': 40,
+  'building-warehouse': 38,
+  'building-school': 50,
 }
 
 const cache = new Map<GltfAssetKey, Promise<THREE.Group | null>>()

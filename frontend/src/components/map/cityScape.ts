@@ -326,8 +326,9 @@ export function buildCityScape(options: CityScapeOptions): THREE.Group {
       const distanceRatio = Math.min(1, Math.hypot(centerX, centerZ) / (half * 0.92))
       const cityBoost = 1 - distanceRatio * 0.8
 
-      // 地标槽位：优先于公园与楼群，整块留给 glTF 地标（模型异步加载，失败则这块留白）
-      if (landmarkSlots.length < 10 && distanceRatio < 0.62 && rng() < 0.022
+      // 地标槽位：优先于公园与楼群，整块留给 glTF 地标（模型异步加载，失败则这块留白）。
+      // 概率取 0.04：一座 12km 视野的城市约能铺满 13 个槽位，9 种地标都能出现
+      if (landmarkSlots.length < 13 && distanceRatio < 0.62 && rng() < 0.04
           && !inClearing(lat, lon)) {
         landmarkSlots.push({
           x: centerX,

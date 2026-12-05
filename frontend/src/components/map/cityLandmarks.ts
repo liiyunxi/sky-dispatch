@@ -14,7 +14,7 @@ import {
  * <ul>
  *   <li>程序化城市有上千栋楼，glTF 每栋几十个 mesh，全量替换会让 draw call 与内存失控；</li>
  *   <li>地标只承担"近看有细节"的职责，远景楼群用实例化盒子 + 窗光反而更划算；</li>
- *   <li>槽位由 cityScape 预留（不会和程序化楼重叠），数量固定在 10 个以内。</li>
+ *   <li>槽位由 cityScape 预留（不会和程序化楼重叠），数量固定在 13 个以内。</li>
  * </ul>
  *
  * <p>实例化时**深拷贝几何与材质**：加载缓存里的模板不参与场景释放，
@@ -30,11 +30,14 @@ export interface LandmarkSlot {
   footprint: number
 }
 
-/** 按槽位顺序分配模型：中心给塔楼，外围给住宅/商业，避免"一圈全是同一种楼" */
+/** 按槽位顺序分配模型：塔楼/医院/学校等公共建筑靠中心，外围给住宅/商业，避免"一圈全是同一种楼" */
 const PLACEMENT_ORDER: BuildingAssetKey[] = [
   'building-landmark',
   'building-glass-tower',
+  'building-hospital',
+  'building-school',
   'building-round-tower',
+  'building-warehouse',
   'building-office',
   'building-mall',
   'building-residential',
